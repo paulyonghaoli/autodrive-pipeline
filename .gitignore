@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.ipynb_checkpoints/
+
+# Env
+.env
+
+# Data never goes in the repo (nuScenes is CC BY-NC-SA; also it's big)
+data/
+*.pcd
+*.pcd.bin
+*.tar
+*.duckdb
+*.duckdb.wal
+*.lance/
+*.parquet
+!bench/results/*.parquet
+
+# Dagster / dbt
+.dagster_home/
+ingest/dbt/target/
+ingest/dbt/logs/
+ingest/dbt/dbt_packages/
+
+# Profiling output
+*.speedscope.json
+*.pt.trace.json

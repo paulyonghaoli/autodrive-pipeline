@@ -1,0 +1,11 @@
+{
+  "identities": [
+    {
+      "name": "autodrive",
+      "credentials": [
+        { "accessKey": "autodrive", "secretKey": "autodrive-local-dev" }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

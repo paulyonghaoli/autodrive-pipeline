@@ -1,0 +1,16 @@
+# Local S3 for the storage axis of the loader benchmark (M2).
+# SeaweedFS stands in for MinIO: MinIO stopped publishing public Docker images.
+# S3 API: http://localhost:8333   Master UI: http://localhost:9333
+services:
+  s3:
+    image: chrislusf/seaweedfs:4.48
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    ports:
+      - "8333:8333"
+      - "9333:9333"
+    volumes:
+      - s3-data:/data
+      - ./docker/s3.json:/etc/seaweedfs/s3.json:ro
+
+volumes:
+  s3-data:

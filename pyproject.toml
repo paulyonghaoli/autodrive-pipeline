@@ -1,0 +1,76 @@
+[project]
+name = "autodrive-pipeline"
+version = "0.1.0"
+description = "Multi-sensor AV data pipeline, data-loader benchmark, and scenario mining on nuScenes"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "numpy>=1.26",
+    "pyarrow>=17",
+    "duckdb>=1.1",
+    "pyquaternion>=0.9.9",
+    "pillow>=10",
+    "python-dotenv>=1.0",
+    "torch>=2.5",
+    "torchvision>=0.20",
+]
+
+[dependency-groups]
+# M1: Dagster orchestrates, dlt loads the JSON metadata, dbt models it in DuckDB
+ingest = [
+    "dagster>=1.9",
+    "dagster-webserver>=1.9",
+    "dagster-dbt>=0.25",
+    "dlt[duckdb]>=1.4",
+    "dbt-duckdb>=1.9",
+]
+# Reference implementation, used to cross-check our transforms in tests
+devkit = [
+    "nuscenes-devkit>=1.1.11",
+]
+# M2: formats, object storage, profiling
+bench = [
+    "webdataset>=0.2.100",
+    "pylance>=0.20",
+    "s3fs>=2024.10",
+    "boto3>=1.35",
+    "py-spy>=0.4",
+    "matplotlib>=3.9",
+]
+# M3: embeddings and search
+mining = [
+    "open-clip-torch>=2.29",
+]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+    "jupyterlab>=4",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+# CUDA wheels on Linux (WSL2); CPU wheels from PyPI elsewhere.
+# CUDA 13 needs Windows driver >= 580; fall back to cu128 (torch <= 2.11) if yours is older.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu130", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cu130", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["autodrive", "formats", "bench", "mining", "ingest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
