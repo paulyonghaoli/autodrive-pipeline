@@ -1,0 +1,20 @@
+version: 2
+
+sources:
+  - name: raw
+    description: nuScenes JSON metadata tables, loaded as-is by dlt (ingest/metadata.py)
+    schema: raw
+    tables:
+      - name: attribute
+      - name: calibrated_sensor
+      - name: category
+      - name: ego_pose
+      - name: instance
+      - name: log
+      - name: map
+      - name: sample
+      - name: sample_annotation
+      - name: sample_data
+      - name: scene
+      - name: sensor
+      - name: visibility

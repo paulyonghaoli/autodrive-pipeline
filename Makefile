@@ -1,4 +1,10 @@
-.PHONY: setup check s3-up s3-down test lint dagster ingest bench mine
+.PHONY: setup check s3-up s3-down test lint dbt-parse dagster ingest bench mine
+
+# .env feeds make targets too (dbt reads DUCKDB_PATH from the environment)
+-include .env
+export
+
+DBT_DIRS := --project-dir ingest/dbt --profiles-dir ingest/dbt
 
 setup:            ## install all dependency groups
 	uv sync --all-groups
@@ -19,12 +25,16 @@ test:
 lint:
 	uv run ruff check .
 
-dagster:          ## Dagster UI on http://localhost:3000
+dbt-parse:        ## build the dbt manifest Dagster loads
+	uv run dbt parse --quiet $(DBT_DIRS)
+
+dagster: dbt-parse ## Dagster UI on http://localhost:3000
 	uv run dagster dev -m ingest.definitions
 
+ingest: dbt-parse ## M1: dlt raw load, then dbt staging models + tests
+	uv run dagster asset materialize -m ingest.definitions --select '*'
+
 # Filled in by later milestones
-ingest:
-	@echo "M1: not built yet"
 
 bench:
 	@echo "M2: not built yet"

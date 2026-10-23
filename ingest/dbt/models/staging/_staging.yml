@@ -1,0 +1,112 @@
+version: 2
+
+# Every token is a primary key; every *_token is a foreign key that must resolve.
+# If these fail, the bug is in ingest, and every transform downstream would silently drop rows.
+
+models:
+  - name: stg_sample_data
+    columns:
+      - name: sample_data_token
+        data_tests: [unique, not_null]
+      - name: sample_token
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('stg_sample'), field: sample_token}}
+      - name: ego_pose_token
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('stg_ego_pose'), field: ego_pose_token}}
+      - name: calibrated_sensor_token
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('stg_calibrated_sensor'), field: calibrated_sensor_token}}
+      - name: timestamp_us
+        data_tests: [not_null]
+
+  - name: stg_ego_pose
+    columns:
+      - name: ego_pose_token
+        data_tests: [unique, not_null]
+
+  - name: stg_calibrated_sensor
+    columns:
+      - name: calibrated_sensor_token
+        data_tests: [unique, not_null]
+      - name: sensor_token
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('stg_sensor'), field: sensor_token}}
+
+  - name: stg_sensor
+    columns:
+      - name: sensor_token
+        data_tests: [unique, not_null]
+      - name: channel
+        data_tests: [unique, not_null]
+      - name: modality
+        data_tests:
+          - accepted_values: {arguments: {values: [camera, lidar, radar]}}
+
+  - name: stg_sample
+    columns:
+      - name: sample_token
+        data_tests: [unique, not_null]
+      - name: scene_token
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('stg_scene'), field: scene_token}}
+
+  - name: stg_scene
+    columns:
+      - name: scene_token
+        data_tests: [unique, not_null]
+      - name: log_token
+        data_tests:
+          - relationships: {arguments: {to: ref('stg_log'), field: log_token}}
+
+  - name: stg_log
+    columns:
+      - name: log_token
+        data_tests: [unique, not_null]
+
+  - name: stg_sample_annotation
+    columns:
+      - name: sample_annotation_token
+        data_tests: [unique, not_null]
+      - name: sample_token
+        data_tests:
+          - relationships: {arguments: {to: ref('stg_sample'), field: sample_token}}
+      - name: instance_token
+        data_tests:
+          - relationships: {arguments: {to: ref('stg_instance'), field: instance_token}}
+      - name: visibility_token
+        data_tests:
+          - relationships: {arguments: {to: ref('stg_visibility'), field: visibility_token}}
+
+  - name: stg_instance
+    columns:
+      - name: instance_token
+        data_tests: [unique, not_null]
+      - name: category_token
+        data_tests:
+          - relationships: {arguments: {to: ref('stg_category'), field: category_token}}
+
+  - name: stg_category
+    columns:
+      - name: category_token
+        data_tests: [unique, not_null]
+
+  - name: stg_attribute
+    columns:
+      - name: attribute_token
+        data_tests: [unique, not_null]
+
+  - name: stg_visibility
+    columns:
+      - name: visibility_token
+        data_tests: [unique, not_null]
+
+  - name: stg_map
+    columns:
+      - name: map_token
+        data_tests: [unique, not_null]

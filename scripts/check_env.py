@@ -66,7 +66,7 @@ try:
     report("s3", True, f"bucket '{bucket}' reachable")
 except ImportError:
     report("s3", False, "boto3 not installed (uv sync --all-groups)")
-except Exception as e:  # connection refused, auth, missing bucket
+except Exception as e:  # noqa: BLE001 -- connection refused, auth, missing bucket: all mean FAIL
     report("s3", False, f"{type(e).__name__}: {e} (make s3-up)")
 
 sys.exit(1 if failed else 0)

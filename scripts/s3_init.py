@@ -21,7 +21,7 @@ for attempt in range(30):
     try:
         existing = {b["Name"] for b in s3.list_buckets()["Buckets"]}
         break
-    except Exception:
+    except Exception:  # noqa: BLE001 -- any error while the server boots means retry
         time.sleep(1)
 else:
     raise SystemExit("S3 store not reachable; check `docker compose logs s3`")
