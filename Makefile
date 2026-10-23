@@ -1,4 +1,4 @@
-.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook ingest bench mine
+.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures ingest bench mine
 
 # .env feeds make targets too (dbt reads DUCKDB_PATH from the environment)
 -include .env
@@ -31,9 +31,13 @@ dbt-parse:        ## build the dbt manifest Dagster loads
 dagster: dbt-parse ## Dagster UI on http://localhost:3000
 	uv run dagster dev -m ingest.definitions
 
+DEVKIT := uv run --isolated --no-project --python 3.11 --with nuscenes-devkit
+
 devkit-notebook:  ## Jupyter with nuscenes-devkit, isolated from the project env (numpy<2)
-	uv run --isolated --no-project --python 3.11 --with nuscenes-devkit --with jupyterlab \
-		jupyter lab --notebook-dir docs/notes
+	$(DEVKIT) --with jupyterlab jupyter lab --notebook-dir docs/notes
+
+devkit-fixtures:  ## reference projections from the devkit, for the golden test
+	$(DEVKIT) python scripts/make_devkit_fixtures.py
 
 ingest: dbt-parse ## M1: dlt raw load, then dbt staging models + tests
 	uv run dagster asset materialize -m ingest.definitions --select '*'
