@@ -1,4 +1,4 @@
-.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures ingest bench mine
+.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures ingest samples m1 bench mine
 
 # .env feeds make targets too (dbt reads DUCKDB_PATH from the environment)
 -include .env
@@ -39,8 +39,19 @@ devkit-notebook:  ## Jupyter with nuscenes-devkit, isolated from the project env
 devkit-fixtures:  ## reference projections from the devkit, for the golden test
 	$(DEVKIT) python scripts/make_devkit_fixtures.py
 
-ingest: dbt-parse ## M1: dlt raw load, then dbt staging models + tests
-	uv run dagster asset materialize -m ingest.definitions --select '*'
+MATERIALIZE := uv run dagster asset materialize -m ingest.definitions
+
+ingest: dbt-parse ## M1: raw load, dbt models + tests, time sync, projection QA
+	$(MATERIALIZE) --select '*sync_report,*ego_motion_shift,*projection_mosaics'
+
+# Partitioned by scene, so it can't share a run with the unpartitioned assets above.
+# One run covers every scene (single-run backfill); finished scenes are reused.
+samples: ## M1: versioned training samples for all scenes, then publish the manifest
+	$(MATERIALIZE) --select training_samples --partition-range \
+		"$$(uv run python -c 'from ingest.samples_assets import scene_partitions as p; k = p.get_partition_keys(); print(f"{k[0]}...{k[-1]}")')"
+	$(MATERIALIZE) --select dataset_manifest
+
+m1: ingest samples ## everything in M1, end to end
 
 # Filled in by later milestones
 

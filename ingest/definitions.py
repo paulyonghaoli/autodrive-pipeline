@@ -20,6 +20,7 @@ from dagster_dbt import DbtCliResource
 from ingest import metadata
 from ingest.dbt_assets import dbt_project, nuscenes_dbt
 from ingest.projection_assets import ego_motion_shift, projection_mosaics
+from ingest.samples_assets import dataset_manifest, training_samples
 from ingest.sync_assets import sync_report, synced_frames
 
 
@@ -38,7 +39,7 @@ def nuscenes_raw(context: AssetExecutionContext):
 
 defs = Definitions(
     assets=[nuscenes_raw, nuscenes_dbt, synced_frames, sync_report,
-            ego_motion_shift, projection_mosaics],
+            ego_motion_shift, projection_mosaics, training_samples, dataset_manifest],
     resources={"dbt": DbtCliResource(project_dir=dbt_project)},
     # DuckDB is one file with a single writer, and even a read-only connection from another
     # process blocks it. Run steps one at a time in one process instead of in parallel
