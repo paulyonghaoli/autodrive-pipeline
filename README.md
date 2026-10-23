@@ -7,6 +7,7 @@ A multi-sensor autonomous-driving data pipeline on nuScenes, with a PyTorch data
 - Plan: [docs/PLAN.md](docs/PLAN.md)
 - Setup (WSL2): [docs/SETUP.md](docs/SETUP.md)
 - Reading guide: [docs/READING.md](docs/READING.md)
+- Hands-on tutorial (labs against this repo's data): [docs/TUTORIAL.md](docs/TUTORIAL.md)
 
 ## M1 results: multi-sensor ingest
 
@@ -57,6 +58,7 @@ Timings on an RTX 3060 laptop under WSL2 (~7 GB VM): `make ingest` ≈ 80 s, mos
 | `bench/` | Data-loader benchmark harness, configs, results (M2) |
 | `mining/` | Scenario features, embeddings, search, sampling (M3) |
 | `scripts/` | Environment check, S3 init, devkit fixture generation |
+| `labs/` | Tutorial lab code (e.g. the naive DataLoader baseline) |
 | `docs/results/` | Generated reports, one per pipeline stage |
 
 ## Data
