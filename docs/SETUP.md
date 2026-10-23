@@ -57,8 +57,8 @@ make test
 ```
 
 ## 8. Smoke-test the stack
-- `make dagster`, open http://localhost:3000, and materialize **nuscenes_tables**. The metadata should show 10 scenes and 404 samples.
-- Devkit tutorial: download `python-sdk/tutorials/nuscenes_tutorial.ipynb` from `nutonomy/nuscenes-devkit` into `docs/notes/`. Start Jupyter with `uv run jupyter lab`. In the first cell, change `dataroot` to your `NUSCENES_ROOT`, then run it all. Pay attention to `render_pointcloud_in_image`, since it's what you'll re-derive in M1.
+- `make dagster`, open http://localhost:3000, and materialize everything (or run `make ingest`). The `raw/scene` asset should show 10 rows and `raw/sample` 404.
+- Devkit tutorial: download `python-sdk/tutorials/nuscenes_tutorial.ipynb` from `nutonomy/nuscenes-devkit` into `docs/notes/`. Start Jupyter with `make devkit-notebook` (an isolated env with the devkit, which can't share the project env because it pins `numpy<2`). In the first cell, change `dataroot` to your `NUSCENES_ROOT`, then run it all. Pay attention to `render_pointcloud_in_image`, since it's what you'll re-derive in M1.
 
 ## Commands you'll need later
 ```bash
@@ -70,4 +70,4 @@ uv run py-spy record -o worker.speedscope.json --format speedscope --pid <worker
 
 ## Troubleshooting
 - **`torch.cuda.is_available()` is False:** check `nvidia-smi` works in WSL first, and that `uv.lock` resolved torch from the `pytorch-cu130` index (`uv tree | grep torch`). CUDA 13 wheels need Windows driver >= 580 (`nvidia-smi` shows the version). If yours is older, update it, or change `cu130` to `cu128` in `pyproject.toml` (that caps torch at 2.11).
-- **nuscenes-devkit install fails:** it pins old dependencies. It's in its own `devkit` group, so you can run `uv sync --group ingest --group bench --group mining --group dev` without it. It's only used to cross-check transforms.
+- **Why isn't nuscenes-devkit installed?** It pins `numpy<2`, and current pyarrow and Lance need NumPy 2 (pyarrow doesn't declare that, so the clash only shows up at import). The devkit runs in an isolated uv env instead: `make devkit-notebook`.

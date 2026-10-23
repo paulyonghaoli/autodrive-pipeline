@@ -13,3 +13,8 @@ models:
     staging:
       +materialized: view
       +schema: staging
+    # Intermediate = joins across staging models, still no business rules.
+    # A table, since Python assets read it repeatedly.
+    intermediate:
+      +materialized: table
+      +schema: intermediate

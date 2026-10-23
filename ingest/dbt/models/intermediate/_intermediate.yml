@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: int_sensor_frames
+    description: Every sensor capture (keyframes + sweeps) with channel, modality and scene.
+    data_tests:
+      # Inner joins must not drop captures: a dropped row here is a silent hole in sync.
+      - row_count_matches:
+          arguments: {compare_to: ref('stg_sample_data')}
+    columns:
+      - name: sample_data_token
+        data_tests: [unique, not_null]
+      - name: channel
+        data_tests: [not_null]
+      - name: scene_token
+        data_tests: [not_null]

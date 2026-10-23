@@ -1,21 +1,18 @@
 """Dagster entry point.
 
-Lineage: nuScenes JSON → dlt → raw.* (one asset per table) → dbt staging views + tests.
+Lineage: nuScenes JSON → dlt → raw.* (one asset per table) → dbt staging + intermediate
+→ Python sensor assets (time sync, ...).
 dagster-dbt maps the dbt source `raw.<table>` to asset key ["raw", <table>], so the
-asset keys below are what connect the two halves of the graph.
+raw asset keys below are what connect dlt to dbt.
 """
-
-from pathlib import Path
 
 import duckdb
 from dagster import AssetExecutionContext, AssetSpec, Definitions, MaterializeResult, multi_asset
-from dagster_dbt import DbtCliResource, DbtProject, dbt_assets
+from dagster_dbt import DbtCliResource
 
 from ingest import metadata
-
-DBT_DIR = Path(__file__).parent / "dbt"
-dbt_project = DbtProject(project_dir=DBT_DIR, profiles_dir=DBT_DIR)
-dbt_project.prepare_if_dev()  # runs `dbt parse` under `dagster dev`; `make dbt-parse` otherwise
+from ingest.dbt_assets import dbt_project, nuscenes_dbt
+from ingest.sync_assets import sync_report, synced_frames
 
 
 @multi_asset(
@@ -31,12 +28,7 @@ def nuscenes_raw(context: AssetExecutionContext):
             yield MaterializeResult(asset_key=["raw", t], metadata={"rows": rows})
 
 
-@dbt_assets(manifest=dbt_project.manifest_path)
-def nuscenes_dbt(context: AssetExecutionContext, dbt: DbtCliResource):
-    yield from dbt.cli(["build"], context=context).stream()
-
-
 defs = Definitions(
-    assets=[nuscenes_raw, nuscenes_dbt],
+    assets=[nuscenes_raw, nuscenes_dbt, synced_frames, sync_report],
     resources={"dbt": DbtCliResource(project_dir=dbt_project)},
 )

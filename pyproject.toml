@@ -5,7 +5,7 @@ description = "Multi-sensor AV data pipeline, data-loader benchmark, and scenari
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dependencies = [
-    "numpy>=1.26",
+    "numpy>=2",
     "pyarrow>=17",
     "duckdb>=1.1",
     "pyquaternion>=0.9.9",
@@ -24,10 +24,9 @@ ingest = [
     "dlt[duckdb]>=1.4",
     "dbt-duckdb>=1.9",
 ]
-# Reference implementation, used to cross-check our transforms in tests
-devkit = [
-    "nuscenes-devkit>=1.1.11",
-]
+# nuscenes-devkit is deliberately NOT a dependency: it pins numpy<2, which current pyarrow
+# and lance can't run with. Use it in an isolated env (`make devkit-notebook`) only, to
+# run the tutorial and to generate reference values that the transform tests compare against.
 # M2: formats, object storage, profiling
 bench = [
     "webdataset>=0.2.100",
