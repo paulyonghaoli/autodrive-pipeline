@@ -1,0 +1,111 @@
+# M2 predictions (written before any real suite ran)
+
+Date written: 2026-10-27 · Base commit: e5ceebf
+**Reviewed by Paul:** [ ] (mark any line you'd bet differently on with `PAUL:`)
+
+Committed before the first `bench.run` that isn't `smoke`. The misses are the useful
+material: "the model said X because Y; it was Z because W."
+
+**Disclosure:** one real data point was already seen. A shuffled `parquet_map` smoke run
+(6 cams, 2 workers) didn't finish 6 batches in 300 s. The `parquet_map` predictions are
+informed by that. The smoke throughputs (3-batch runs) were noise and were ignored.
+
+## What you know going in
+- 3,935 samples; one sample = lidar (~0.69 MB) + 6 JPEGs (~152 KB each).
+- On disk: Parquet-zstd 4.17 GB (80 rows/row group), WebDataset 7.01 GB (14 shards), Lance 5.79 GB.
+- Machine: WSL2 VM 8 GB (7.8 GiB), /dev/shm 3.9 GB, 20 CPUs, RTX 3060 Laptop.
+- Budget: batch 8 at a 50 ms step needs **160 samples/s**.
+- Measured primitives (2026-10-27):
+  - JPEG decode (PIL, one core, 1600×900): **14.9 ms** per image.
+  - Disk: **two regimes**. Cached by Windows: 1.5–2.1 GB/s. Real SSD through WSL: ~150–250 MB/s
+    (8.3 GB flush in 55 s), sometimes ~600 MB/s, noisy. Cold runs flush both caches first and aim
+    for the second regime; each result's `disk MB/s` tells you which regime it actually hit.
+- "Warm" isn't trustworthy on this machine (the data is cached in the VM *and* by Windows, and
+  Windows pages the VM out), so predict the **cold** numbers.
+- Readers: `parquet_map` (global shuffle, row-group reads), `parquet_stream` (row-group
+  shuffle), `wds` (shard + 256-sample buffer shuffle), `lance` (global shuffle, batched take).
+
+## The model
+Per sample, per worker:
+- **Decode (prep):** 6 × 14.9 ms = 89 ms of JPEG decode, plus ~10 ms for lidar, collation and
+  copying ~26 MB of decoded images into shared memory. About **100 ms → ~10 samples/s per worker.**
+- **Stored bytes per sample:** Parquet 1.06 MB, WebDataset 1.78 MB, Lance 1.47 MB (size ÷ 3,935).
+- **Disk ceiling** at ~200 MB/s, shared by all workers: Parquet ~190 samples/s, WebDataset ~110,
+  Lance ~100. Lance gets a discount, because its reads are random rather than sequential.
+- **Throughput** ≈ min(W × 10, disk ceiling). Expect sub-linear above ~8 workers: 20 logical
+  CPUs, but they're a mix of hyperthreads and slower efficiency cores.
+- **GPU idle** ≈ max(0, (t_batch − 50 ms) / t_batch), where t_batch = 8 / throughput.
+- **parquet_map:** a shuffled sample reads its whole row group's requested columns. That's
+  80 rows × 1.06 MB ≈ 85 MB for one sample (~80× amplification), plus zstd decompression of all
+  of it. At 200 MB/s that's ~0.4 s per sample per worker, so **~2–3 samples/s** with 4 workers
+  sharing the disk. The smoke timeout says it may be even worse.
+
+## 1. Baseline (6 cams, 4 workers, prefetch 2, 50 ms step, shuffled), cold cache
+| Reader | samples/s | GPU idle % | read amplification | why |
+|---|---|---|---|---|
+| parquet_map | ~2 | ~98% | ~80× | each shuffled sample reads and decompresses its 80-row group; disk-bound |
+| parquet_stream | ~40 | ~75% | ~1× | decode-bound: 4 workers × 10/s; disk at ~42 MB/s is nowhere near its limit |
+| wds | ~40 | ~75% | ~1× | decode-bound, same as above; reads ~71 MB/s, still under the disk ceiling |
+| lance | ~35 | ~78% | ~1–1.5× | decode-bound, plus random-read latency; forkserver start-up adds to first-batch time only |
+
+Ranking, fastest to slowest: **parquet_stream ≈ wds > lance ≫ parquet_map.**
+**The headline bet:** at the baseline, the format barely matters for the three sane readers,
+because full-resolution JPEG decode on 4 workers is the bottleneck. Only Parquet random access
+is a disaster.
+
+## 2. Workers (0, 1, 2, 4, 8)
+- Scaling is roughly linear in workers (~10 samples/s each) while decode-bound.
+  - 0 workers: ~9 samples/s, since decode happens on the main thread and the GPU step can't overlap it.
+  - 1: ~10. 2: ~20. 4: ~40.
+- The **disk becomes the limit** at about 11 workers for WebDataset (~110/s) and about 10 for Lance.
+  Parquet's disk limit is ~190/s, so it hits the CPU limit first (~12 effective cores ≈ 120/s).
+  **None of them reaches the 160/s budget** with PIL decoding all 6 full-resolution cameras.
+- **Shared memory:** 8 workers × prefetch 2 × ~213 MB per batch ≈ **3.4 GB in flight**. That's
+  under 3.9 GB, but over the harness's 80% guard (3.1 GB). So **8 workers at 6 cameras will be
+  skipped by the guard, not measured.** The same goes for prefetch 4 and 8 at 4 workers. That's
+  a finding: decoded batches are big enough that shared memory caps parallelism.
+
+## 3. Fetch vs prep (`decode` off vs on)
+- With decode off, the readers become disk-bound: WebDataset ~110, parquet_stream ~190,
+  Lance ~100, parquet_map still ~2–3 samples/s.
+- **Decode share** for the fastest sane reader: decode ~100 ms vs fetch ~6–9 ms per sample →
+  **~90% prep.**
+- **Prep-bound:** parquet_stream, wds, lance. **Fetch-bound:** parquet_map, the only one.
+
+## 4. One camera vs six
+- Decode drops to ~15 ms, so the CPU limit becomes ~4 workers / 25 ms ≈ 160/s.
+- Parquet and Lance read only the lidar and CAM_FRONT columns, about 0.85 MB raw per sample
+  (less for Parquet, since its lidar is compressed).
+- **parquet_stream: ~4× (~160/s).** Both the CPU and disk limits are now near the budget.
+- **lance: ~3.5× (~120/s).** Random reads become the limit.
+- **wds: ~2.5× (~100–110/s).** It still reads all six JPEGs, so it hits the disk ceiling.
+  Row-oriented storage pays here.
+- **parquet_map: ~5×, still bad (~10/s).** The whole row group is still read, but for 2 columns
+  instead of 7.
+
+## 5. Shuffle on vs off
+- **parquet_map loses the most: ~15–20×.** Unshuffled, 79 of 80 samples hit its one-group cache,
+  so it behaves like a sequential reader (~40/s, decode-bound). Shuffled, it's ~2/s.
+- The others lose under 20%. Their shuffle happens within row groups, shards or buffers, or
+  (for Lance) with random access by design.
+
+## 6. The two caches (no run needed: reason it out)
+- `drop_caches` empties only Linux's page cache *inside* the VM. WSL's disk is a single
+  virtual-disk file on C:, and Windows caches that file in its own memory, beyond the reach of
+  any Linux command. The flush streams ~8 GB of unrelated data through, more than Windows has
+  room to cache next to an 8 GB VM, which pushes the target's blocks out. A drop then removes
+  the flush data from Linux's cache. The per-run `disk MB/s` is the check: if it reads in GB/s,
+  the flush didn't work.
+
+## 7. Local S3 vs local disk (later)
+- **WebDataset degrades least:** a few large sequential GETs per shard, and request latency is
+  amortised over hundreds of MB. parquet_stream is next (one large range read per row group).
+- **Lance degrades most of the sane readers:** many small random range GETs, each paying
+  request latency. **parquet_map is the worst:** an 85 MB range read per sample.
+
+## One-sentence bet
+"For this workload I'd ship **WebDataset or parquet_stream**: they're tied at the bottleneck.
+The real fix isn't the format, though, but **decoding cost**: decode JPEGs on the GPU (nvJPEG via
+`torchvision.io.decode_jpeg(device='cuda')`) or store pre-resized images. At 6 full-resolution
+cameras every format is CPU-bound at ~10 samples/s per worker, so the GPU starves whatever the
+format is."
