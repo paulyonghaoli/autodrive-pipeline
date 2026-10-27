@@ -8,15 +8,14 @@
 - In Ubuntu: `nvidia-smi` should list the RTX 3060.
 
 ## 2. Give WSL a fixed memory size (it matters for the benchmark)
-By default WSL2 gets 50% of host RAM (~8 GB here). The page cache, and so your cold vs warm results, depend on this number. Pin it, and record it in the benchmark README. Create `C:\Users\paull\.wslconfig`:
+By default WSL2 gets 50% of host RAM (~8 GB here). Pin it, so every benchmark result is recorded against a known number. Create `C:\Users\paull\.wslconfig`:
 
 ```ini
 [wsl2]
-memory=12GB
-processors=8
+memory=8GB
 ```
 
-Then run `wsl --shutdown` from PowerShell. With 12 GB of VM memory, the ~32 GB scaled benchmark dataset is still more than 2× the cache.
+Then run `wsl --shutdown` from PowerShell. Leave the CPU count at the default (all 20), since the worker-scaling suite needs every core. **Don't go higher on a 16 GB machine:** a 12 GB VM made Windows page the VM's own memory out to its pagefile (10.3 GB committed, 3.6 GB in RAM), so "cached" reads ran at disk speed. That's also why M2 measures cold reads (see "Commands you'll need later").
 
 ## 3. Base tools (in Ubuntu)
 ```bash
@@ -70,6 +69,8 @@ sudo chmod 440 /etc/sudoers.d/drop-caches
 sudo -n /usr/local/sbin/drop-caches && echo "cold cache OK"
 ```
 Undo with `sudo rm /etc/sudoers.d/drop-caches /usr/local/sbin/drop-caches`.
+
+**Why a drop isn't enough on WSL2:** WSL's disk is one virtual-disk file on C:, and Windows caches that file too. `drop-caches` only empties Linux's cache, so the first GBs after a drop still came back at 1.5–2.1 GB/s from Windows' memory. `bench.run` therefore also streams ~8 GB of unrelated data before each cold run, and records disk MB/s per run as evidence. Keep the VM at 8 GB on this 16 GB laptop: at 12 GB, Windows paged the VM's own memory out to its pagefile.
 
 ```bash
 # profile a DataLoader worker (M2)

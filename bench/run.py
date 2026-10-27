@@ -6,23 +6,35 @@
 Results are appended to bench/results/<suite>-<cache>-<timestamp>.jsonl, one line per
 run, with the environment (VM memory, /dev/shm, git commit) recorded in every line.
 
-Cold cache drops the Linux page cache before each run, so reads really come from disk.
-That needs root: `sudo -n` must work for exactly this command. Allow it once with a
-sudoers rule (see docs/SETUP.md, "Commands you'll need later"). Without it, cold runs
-stop instead of silently measuring a warm cache. Each result's disk_read_gb shows
-whether the run actually read from disk.
+Cold (the default, and the primary measurement) means reads really come from the disk.
+Under WSL2 there are two caches in front of it:
+  1. Linux's page cache inside the VM: emptied by drop_caches (needs root: `sudo -n` must
+     work for the drop-caches script, see docs/SETUP.md);
+  2. Windows' cache of the VM's virtual disk file, which drop_caches can't touch. A drop
+     alone still served the first ~2.5 GB at 1.6-2.1 GB/s from Windows' memory.
+So before each cold run: drop, stream ~FLUSH_GB of *other* data through (evicting the
+target's blocks from Windows' cache), drop again. ~30-60 s per run. Each result records
+disk MB/s, so a run that hit a cache anyway is visible (GB/s = cache, not disk).
+
+Warm is kept for completeness but isn't reliable on this host: the same data is cached
+twice (VM + Windows) in 15.7 GB, and Windows pages the VM's memory out under pressure.
 """
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from bench.suites import SUITES
+from dotenv import load_dotenv
 
+from bench.suites import DEFAULT_VARIANT, SUITES
+
+load_dotenv()
 RESULTS = Path(__file__).parent / "results"
+FLUSH_GB = 8  # > what Windows can cache next to an 8 GB VM on a 15.7 GB machine
 # A root-owned one-purpose script, allowed without a password by a sudoers rule
 # (docs/SETUP.md). Narrower than allowing `sh -c ...`, which would allow anything.
 DROP_CACHES = ["sudo", "-n", "/usr/local/sbin/drop-caches"]
@@ -33,6 +45,25 @@ def drop_caches() -> None:
     if r.returncode != 0:
         sys.exit("cold cache needs passwordless sudo for drop_caches "
                  f"(docs/SETUP.md): {r.stderr.strip()}")
+
+
+def cold_reset(cfg: dict) -> dict:
+    """Empty both caches for this config's files. Returns what the flush did."""
+    out = Path(os.environ["DATA_OUT"])
+    version = (out / "samples" / "latest").resolve().name
+    target = out / "formats" / version / (cfg.get("variant") or DEFAULT_VARIANT[cfg["reader"]])
+    others = sorted(f for d in (out / "formats" / version).iterdir() if d.is_dir() and d != target
+                    for f in d.rglob("*") if f.is_file())
+    drop_caches()
+    t0, nbytes = time.perf_counter(), 0
+    for f in others:  # stream unrelated files until Windows' cache has turned over
+        with open(f, "rb", buffering=0) as fh:
+            while chunk := fh.read(8 << 20):
+                nbytes += len(chunk)
+        if nbytes >= FLUSH_GB << 30:
+            break
+    drop_caches()  # and drop the flush data itself from Linux's cache
+    return {"cold_flush_gb": nbytes / 2**30, "cold_flush_s": time.perf_counter() - t0}
 
 
 def run_one(cfg: dict, timeout_s: int) -> dict:
@@ -51,9 +82,10 @@ def main(argv=None) -> Path:
     ap = argparse.ArgumentParser()
     ap.add_argument("suite", choices=sorted(SUITES))
     ap.add_argument("--repeats", type=int, default=1)
-    ap.add_argument("--cache", choices=["warm", "cold"], default="warm")
+    ap.add_argument("--cache", choices=["warm", "cold"], default="cold")
     ap.add_argument("--timeout", type=int, default=900, help="seconds per run")
     a = ap.parse_args(argv)
+    load_dotenv()
 
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"{a.suite}-{a.cache}-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
@@ -62,8 +94,11 @@ def main(argv=None) -> Path:
     for rep in range(a.repeats):
         warmed = None
         for i, cfg in enumerate(configs):
-            if a.cache == "cold":
-                drop_caches()
+            flush = {}
+            if a.cache == "cold" and a.suite != "smoke":
+                flush = cold_reset(cfg)
+            elif a.cache == "cold":
+                drop_caches()  # smoke: plumbing only, skip the slow flush
             elif cfg["reader"] != warmed and a.suite != "smoke":  # smoke: plumbing only
                 # Untimed fetch-only pass right before this reader's configs, so "warm" means
                 # its files are in the page cache (if they fit: see fits_in_page_cache)
@@ -71,7 +106,7 @@ def main(argv=None) -> Path:
                          "step_ms": 0, "warmup_batches": 0, "shuffle": False,
                          "decode": False}, a.timeout)
                 warmed = cfg["reader"]
-            res = run_one(cfg, a.timeout) | {"repeat": rep}
+            res = run_one(cfg, a.timeout) | {"repeat": rep} | flush
             with out.open("a") as f:
                 f.write(json.dumps(res) + "\n")
             n = rep * len(configs) + i + 1

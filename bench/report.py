@@ -23,6 +23,7 @@ METRICS = [("samples_per_s", "samples/s", "{:.0f}"),
            ("cpu_cores_used", "CPU cores", "{:.1f}"),
            ("peak_pss_gb", "peak PSS GB", "{:.1f}"),
            ("disk_read_gb", "disk read GB", "{:.2f}"),
+           ("disk_mb_per_s", "disk MB/s", "{:.0f}"),
            ("read_amplification", "read amp", "{:.1f}x")]
 IGNORE = {"cache", "seed", "n_batches", "warmup_batches", "variant", "storage"}
 
@@ -88,7 +89,10 @@ def main(argv=None) -> Path:
          f"{' (dirty)' if env.get('git_dirty') else ''}."),
         f"Cache: {', '.join(sorted(c for c in cache if c))}."
         + (" ⚠️ Some formats don't fit in the page cache, so 'warm' runs still read from disk."
-           if False in fits and "warm" in cache else ""),
+           if False in fits and "warm" in cache else "")
+        + (" ⚠️ Warm is unreliable under WSL2 on this host (data cached in the VM and again "
+           "by Windows; Windows pages the VM out under pressure). Read cold results."
+           if "warm" in cache else ""),
         "GPU idle = share of wall time the simulated GPU waited for input (lower is better).",
         *_step_warnings(runs),
         "",

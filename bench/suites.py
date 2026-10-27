@@ -5,6 +5,9 @@ local disk. Each suite varies one thing so every difference has one cause.
 """
 
 READERS = ["parquet_map", "parquet_stream", "wds", "lance"]
+# formats/<version>/<variant> each reader uses unless a config sets "variant"
+DEFAULT_VARIANT = {"parquet_map": "parquet-zstd", "parquet_stream": "parquet-zstd",
+                   "wds": "wds", "lance": "lance"}
 BASE = {"cameras": 6, "batch_size": 8, "num_workers": 4, "prefetch_factor": 2,
         "step_ms": 50.0, "n_batches": 100}
 

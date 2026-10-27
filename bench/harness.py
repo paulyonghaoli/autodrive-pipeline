@@ -27,10 +27,9 @@ import torch
 from dotenv import load_dotenv
 from torch.utils.data import DataLoader
 
+from bench.suites import DEFAULT_VARIANT
 from formats.common import CAMERAS, collate, decode, fetch_only, latest_version_dir
 
-DEFAULT_VARIANT = {"parquet_map": "parquet-zstd", "parquet_stream": "parquet-zstd",
-                   "wds": "wds", "lance": "lance"}
 IMAGE_BYTES = 900 * 1600 * 3  # one decoded nuScenes camera frame, uint8
 POINTS_BYTES = 35_000 * 5 * 4  # ~one sweep, float32
 
@@ -264,6 +263,9 @@ def run(cfg: RunConfig) -> dict:
         "peak_pss_gb": sampler.peak_pss / 2**30,
         "cpu_cores_used": sum(sampler.cpu.values()) / (time.perf_counter() - t_start),
         "disk_read_gb": sampler.disk_read / 2**30,
+        # average over the run, not peak: a cold run averaging >1 GB/s on this laptop was
+        # served by a cache (Windows' cache of the virtual disk), not the SSD
+        "disk_mb_per_s": sampler.disk_read / 1e6 / (time.perf_counter() - t_start),
         # bytes read from disk per byte of samples delivered (stored size): ~1 is ideal,
         # >1 means the format reads data it throws away (e.g. whole Parquet row groups)
         "read_amplification": (sampler.disk_read / (n * cfg.batch_size * stored_per_sample)
