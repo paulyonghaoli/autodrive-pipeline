@@ -49,8 +49,8 @@ def _columns(cameras: list[str]) -> list[str]:
     return ["lidar"] + [f"{cam_key(c)}_jpeg" for c in cameras]
 
 
-def _sample(row: dict, cameras: list[str]):
-    return decode(row["lidar"], [row[f"{cam_key(c)}_jpeg"] for c in cameras])
+def _sample(row: dict, cameras: list[str], decode_fn=decode):
+    return decode_fn(row["lidar"], [row[f"{cam_key(c)}_jpeg"] for c in cameras])
 
 
 class _Files:
@@ -71,8 +71,8 @@ class _Files:
 
 
 class ParquetMap(Dataset):
-    def __init__(self, root: Path, cameras: list[str] = CAMERAS):
-        self.files, self.cameras = _Files(root), cameras
+    def __init__(self, root: Path, cameras: list[str] = CAMERAS, decode_fn=decode):
+        self.files, self.cameras, self.decode_fn = _Files(root), cameras, decode_fn
         self.index = [(gi, r) for gi, (_, _, n) in enumerate(self.files.groups) for r in range(n)]
         self._cached = (None, None)
 
@@ -83,13 +83,14 @@ class ParquetMap(Dataset):
         gi, r = self.index[i]
         if self._cached[0] != gi:
             self._cached = (gi, self.files.read_group(gi, _columns(self.cameras)))
-        return _sample(self._cached[1].slice(r, 1).to_pylist()[0], self.cameras)
+        return _sample(self._cached[1].slice(r, 1).to_pylist()[0], self.cameras, self.decode_fn)
 
 
 class ParquetStream(IterableDataset):
     def __init__(self, root: Path, cameras: list[str] = CAMERAS, shuffle: bool = True,
-                 seed: int = 0):
+                 seed: int = 0, decode_fn=decode):
         self.files, self.cameras, self.shuffle, self.seed = _Files(root), cameras, shuffle, seed
+        self.decode_fn = decode_fn
 
     def __iter__(self):
         info = get_worker_info()
@@ -103,4 +104,4 @@ class ParquetStream(IterableDataset):
             if self.shuffle:
                 rng.shuffle(rows)
             for row in rows:
-                yield _sample(row, self.cameras)
+                yield _sample(row, self.cameras, self.decode_fn)

@@ -11,6 +11,7 @@ reads all six off disk.
 
 import json
 import time
+from functools import partial
 from pathlib import Path
 
 import webdataset as wds
@@ -43,7 +44,7 @@ def write(records, out_dir: Path, shard_mb: int = 512) -> dict:
 
 
 def dataset(root: Path, cameras: list[str] = CAMERAS, shuffle_buffer: int = 0,
-            shuffle_shards: bool = True, seed: int = 0) -> wds.WebDataset:
+            shuffle_shards: bool = True, seed: int = 0, decode_fn=decode) -> wds.WebDataset:
     """IterableDataset of (points, images). Shards are split across DataLoader workers, so
     there are no duplicates; use more shards than workers or some workers sit idle."""
     urls = sorted(str(p) for p in root.glob("shard-*.tar"))
@@ -52,4 +53,9 @@ def dataset(root: Path, cameras: list[str] = CAMERAS, shuffle_buffer: int = 0,
                         seed=seed, empty_check=False)
     if shuffle_buffer:
         ds = ds.shuffle(shuffle_buffer, seed=seed)
-    return ds.map(lambda s: decode(s["lidar.f32"], [s[f"{cam_key(c)}.jpg"] for c in cameras]))
+    # partial of a module-level function, not a lambda: spawn/forkserver workers pickle it
+    return ds.map(partial(_to_sample, cameras=cameras, decode_fn=decode_fn))
+
+
+def _to_sample(s: dict, cameras: list[str], decode_fn):
+    return decode_fn(s["lidar.f32"], [s[f"{cam_key(c)}.jpg"] for c in cameras])

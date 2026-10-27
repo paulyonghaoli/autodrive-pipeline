@@ -1,0 +1,34 @@
+"""Benchmark suites: one axis at a time from a baseline, not the full grid.
+
+Baseline: 6 cameras, batch 8, 4 workers, prefetch 2, 50 ms GPU step, shuffled, decoded,
+local disk. Each suite varies one thing so every difference has one cause.
+"""
+
+READERS = ["parquet_map", "parquet_stream", "wds", "lance"]
+BASE = {"cameras": 6, "batch_size": 8, "num_workers": 4, "prefetch_factor": 2,
+        "step_ms": 50.0, "n_batches": 100}
+
+
+def _grid(axis: str, values: list, readers=READERS, **extra) -> list[dict]:
+    return [{**BASE, **extra, "reader": r, axis: v} for r in readers for v in values]
+
+
+SUITES = {
+    # seconds per config: proves the plumbing, not a measurement. One camera, unshuffled:
+    # shuffled ParquetMap reads a whole ~128 MB row group per sample and takes minutes.
+    "smoke": [{**BASE, "reader": r, "num_workers": 2, "n_batches": 3, "warmup_batches": 1,
+               "cameras": 1, "shuffle": False} for r in READERS],
+    "baseline": [{**BASE, "reader": r} for r in READERS],
+    "workers": _grid("num_workers", [0, 1, 2, 4, 8]),
+    "step": _grid("step_ms", [0.0, 10.0, 50.0, 200.0]),
+    # Column projection: Parquet/Lance read one camera's column; WebDataset reads all six
+    "cameras": _grid("cameras", [1, 6]),
+    # Fetch-only vs full decode: separates I/O stalls from CPU (decode) stalls
+    "fetch_vs_prep": _grid("decode", [False, True]),
+    "prefetch": _grid("prefetch_factor", [2, 4, 8]),
+    # Worker start-up cost; Lance needs forkserver/spawn, so what does that cost the others?
+    "mp_context": _grid("mp_context", ["fork", "forkserver", "spawn"],
+                        readers=["parquet_stream", "wds"]),
+    # Shuffle off = sequential reads: the ceiling each format can reach
+    "shuffle": _grid("shuffle", [False, True]),
+}

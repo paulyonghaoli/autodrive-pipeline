@@ -39,8 +39,8 @@ def write(records, out_dir: Path, rows_per_file: int = 512, rows_per_group: int 
 
 
 class LanceMap(Dataset):
-    def __init__(self, root: Path, cameras: list[str] = CAMERAS):
-        self.root, self.cameras = root, cameras
+    def __init__(self, root: Path, cameras: list[str] = CAMERAS, decode_fn=decode):
+        self.root, self.cameras, self.decode_fn = root, cameras, decode_fn
         self.columns = ["lidar"] + [f"{cam_key(c)}_jpeg" for c in cameras]
         self.n = lance.dataset(str(root)).count_rows()
         self._pid, self._ds = None, None
@@ -54,7 +54,7 @@ class LanceMap(Dataset):
         return self.n
 
     def _decode(self, row: dict):
-        return decode(row["lidar"], [row[f"{cam_key(c)}_jpeg"] for c in self.cameras])
+        return self.decode_fn(row["lidar"], [row[f"{cam_key(c)}_jpeg"] for c in self.cameras])
 
     def __getitem__(self, i):
         return self._decode(self._dataset().take([i], columns=self.columns).to_pylist()[0])

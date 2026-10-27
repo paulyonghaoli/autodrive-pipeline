@@ -1,0 +1,41 @@
+"""Harness sanity: runs complete, fractions add up, and the /dev/shm guard refuses configs
+that would crash. Uses the real written formats; skips without them."""
+
+import os
+from pathlib import Path
+
+import pytest
+from dotenv import load_dotenv
+
+load_dotenv()
+FORMATS = Path(os.environ.get("DATA_OUT", "/nonexistent")) / "formats"
+pytestmark = pytest.mark.skipif(not any(FORMATS.glob("*/wds/format_manifest.json")),
+                                reason="needs `python -m formats.write ...`")
+
+
+@pytest.mark.parametrize("reader", ["parquet_stream", "wds", "lance", "parquet_map"])
+def test_run_completes_and_fractions_add_up(reader):
+    from bench.harness import RunConfig, run
+    # unshuffled: shuffled ParquetMap reads a whole row group per sample (minutes, not seconds)
+    r = run(RunConfig(reader=reader, num_workers=0, n_batches=3, warmup_batches=1,
+                      step_ms=5, cameras=1, shuffle=False))
+    assert r["batches"] == 3
+    parts = r["data_wait_fraction"] + r["h2d_fraction"] + r["gpu_busy_fraction"]
+    assert parts == pytest.approx(1.0, abs=1e-6)
+    assert r["samples_per_s"] > 0 and r["env"]["dataset_version"]
+    # the simulated step must take wall-clock step_ms, whatever the GPU clock does
+    assert r["step_ms_actual"] == pytest.approx(5, abs=1.5)
+
+
+def test_fetch_only_returns_byte_counts():
+    from bench.harness import RunConfig, build_loader
+    points, images = next(iter(build_loader(RunConfig(reader="wds", num_workers=0,
+                                                      decode=False, batch_size=2))))
+    assert images.shape == (2, 6)  # 2 samples x 6 JPEG byte counts
+    assert all(p.numel() == 1 for p in points)
+
+
+def test_shm_guard_skips_oversized_prefetch():
+    from bench.harness import RunConfig, run
+    r = run(RunConfig(reader="wds", num_workers=64, prefetch_factor=64))
+    assert "skipped" in r and "/dev/shm" in r["skipped"]

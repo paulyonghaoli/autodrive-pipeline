@@ -99,6 +99,13 @@ def decode(lidar: bytes, jpegs: list[bytes]) -> tuple[torch.Tensor, torch.Tensor
     return points, images
 
 
+def fetch_only(lidar: bytes, jpegs: list[bytes]) -> tuple[torch.Tensor, torch.Tensor]:
+    """Same I/O as `decode`, no CPU work: returns byte counts. Benchmarking a reader with
+    this vs `decode` separates fetch stalls (I/O) from prep stalls (decode), as in
+    Mohan et al., "Analyzing and Mitigating Data Stalls in DNN Training"."""
+    return torch.tensor([len(lidar)]), torch.tensor([len(b) for b in jpegs])
+
+
 def collate(batch):
     """Point clouds differ in size, so they stay a list; images stack."""
     points, images = zip(*batch)

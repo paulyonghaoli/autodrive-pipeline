@@ -61,9 +61,17 @@ make test
 - Devkit tutorial: download `python-sdk/tutorials/nuscenes_tutorial.ipynb` from `nutonomy/nuscenes-devkit` into `docs/notes/`. Start Jupyter with `make devkit-notebook` (an isolated env with the devkit, which can't share the project env because it pins `numpy<2`). In the first cell, change `dataroot` to your `NUSCENES_ROOT`, then run it all. Pay attention to `render_pointcloud_in_image`, since it's what you'll re-derive in M1.
 
 ## Commands you'll need later
+**Cold-cache benchmark runs (M2):** `bench.run --cache cold` drops the page cache before every run, which needs root. Allow exactly that one action without a password: a root-owned script plus a sudoers rule for it alone. Run this once in Ubuntu; it asks for your password:
 ```bash
-# cold-cache benchmark runs (M2)
-sudo sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'
+printf '#!/bin/sh\nsync\necho 3 > /proc/sys/vm/drop_caches\n' | sudo tee /usr/local/sbin/drop-caches >/dev/null
+sudo chmod 755 /usr/local/sbin/drop-caches
+echo "$USER ALL=(root) NOPASSWD: /usr/local/sbin/drop-caches" | sudo tee /etc/sudoers.d/drop-caches >/dev/null
+sudo chmod 440 /etc/sudoers.d/drop-caches
+sudo -n /usr/local/sbin/drop-caches && echo "cold cache OK"
+```
+Undo with `sudo rm /etc/sudoers.d/drop-caches /usr/local/sbin/drop-caches`.
+
+```bash
 # profile a DataLoader worker (M2)
 uv run py-spy record -o worker.speedscope.json --format speedscope --pid <worker-pid>
 ```
