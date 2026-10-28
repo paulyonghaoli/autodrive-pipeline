@@ -23,6 +23,7 @@ METRICS = [("samples_per_s", "samples/s", "{:.0f}"),
            ("cpu_cores_used", "CPU cores", "{:.1f}"),
            ("peak_pss_gb", "peak PSS GB", "{:.1f}"),
            ("disk_read_gb", "disk read GB", "{:.2f}"),
+           ("startup_disk_read_gb", "start-up read GB", "{:.2f}"),
            ("disk_mb_per_s", "disk MB/s", "{:.0f}"),
            ("read_amplification", "read amp", "{:.1f}x")]
 IGNORE = {"cache", "seed", "n_batches", "warmup_batches", "variant", "storage"}
@@ -55,10 +56,14 @@ def table(runs: list[dict]) -> str:
         cells = [str(v) for v in key] + [
             _cell([r[m] for r in rs if r.get(m) is not None], fmt) for m, _, fmt in METRICS]
         lines.append("| " + " | ".join(cells + [str(len(rs))]) + " |")
-    failed = [r for r in runs if "samples_per_s" not in r]
-    for r in failed:
-        lines.append(f"\n- skipped/failed: `{r['config'].get('reader')}` "
-                     f"{r.get('skipped') or r.get('error')}")
+    failed: dict[tuple, int] = defaultdict(int)  # same failure over repeats: one line
+    for r in runs:
+        if "samples_per_s" not in r:
+            failed[(r["config"].get("reader"), str(r.get("skipped") or r.get("error")))] += 1
+    if failed:
+        lines.append("")
+    for (reader, why), count in failed.items():
+        lines.append(f"- skipped/failed: `{reader}` {why}" + (f" (×{count})" if count > 1 else ""))
     return "\n".join(lines)
 
 
@@ -78,7 +83,8 @@ def main(argv=None) -> Path:
     env = next((r["env"] for r in runs if "env" in r), {})
     cache = {r["config"].get("cache") for r in runs}
     fits = {r.get("fits_in_page_cache") for r in runs if "fits_in_page_cache" in r}
-    name = paths[0].stem.rsplit("-", 2)[0] + "-" + "-".join(sorted(c for c in cache if c))
+    # <suite>-<cache>-<date>-<time>.jsonl -> <suite>-<caches>
+    name = paths[0].stem.split("-")[0] + "-" + "-".join(sorted(c for c in cache if c))
     md = "\n".join([
         f"# M2 benchmark: {name}",
         "",

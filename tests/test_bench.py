@@ -25,6 +25,8 @@ def test_run_completes_and_fractions_add_up(reader):
     assert r["samples_per_s"] > 0 and r["env"]["dataset_version"]
     # the simulated step must take wall-clock step_ms, whatever the GPU clock does
     assert r["step_ms_actual"] == pytest.approx(5, abs=1.5)
+    # disk reads are split: start-up (libraries, file opens) vs the measured batches
+    assert r["startup_disk_read_gb"] >= 0 and r["disk_read_gb"] >= 0
 
 
 def test_fetch_only_returns_byte_counts():

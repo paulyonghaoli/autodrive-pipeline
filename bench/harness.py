@@ -105,15 +105,25 @@ class TreeSampler(threading.Thread):
     Disk reads are measured system-wide from /proc/diskstats instead (start/end delta):
     the WSL kernel has no per-process /proc/<pid>/io, and device reads are what we want
     anyway, since page-cache hits don't count. Caveat: other processes' reads count too,
-    so keep the machine quiet during runs."""
+    so keep the machine quiet during runs.
+
+    The disk window starts at mark_steady(), after warm-up: a cold reset also evicts the
+    Python/CUDA libraries, and re-reading them (~0.8 GB of format libraries and more when
+    workers start) would otherwise count as data reads. Start-up reads are kept separately."""
 
     def __init__(self):
         super().__init__(daemon=True)
         self.root = psutil.Process()
         self.peak_pss, self.cpu = 0, {}
-        self.disk_start = psutil.disk_io_counters().read_bytes
-        self.disk_read = 0
+        self.disk_t0 = self.disk_start = psutil.disk_io_counters().read_bytes
+        self.disk_read = self.startup_disk_read = 0
+        self.steady_at = None  # perf_counter() at mark_steady
         self._halt = threading.Event()  # not _stop: Thread uses that name internally
+
+    def mark_steady(self):
+        now = psutil.disk_io_counters().read_bytes
+        self.startup_disk_read, self.disk_start = now - self.disk_t0, now
+        self.steady_at = time.perf_counter()
 
     def _tree(self):
         return [self.root, *self.root.children(recursive=True)]
@@ -239,12 +249,20 @@ def run(cfg: RunConfig) -> dict:
         t2 = time.perf_counter()
         step(cfg.step_ms)
         t3 = time.perf_counter()
+        if i == cfg.warmup_batches - 1:
+            sampler.mark_steady()
         if i >= cfg.warmup_batches:
             waits.append(t1 - t0)
             h2ds.append(t2 - t1)
             steps.append(t3 - t2)
+    t_end = time.perf_counter()  # end of the disk window: worker shutdown isn't measured
+    sampler.sample()
+    disk_read = sampler.disk_read  # before shutdown: the sampler thread keeps updating it
     del it  # shut workers down before the final sample
     sampler.stop()
+    if sampler.steady_at is None:  # no warm-up: the window is the whole run
+        sampler.steady_at = t_start
+    window_s = t_end - sampler.steady_at
 
     waits_a, total = np.array(waits), sum(waits) + sum(h2ds) + sum(steps)
     n = len(waits)
@@ -262,13 +280,15 @@ def run(cfg: RunConfig) -> dict:
         "wait_ms_p99": float(np.percentile(waits_a, 99) * 1000) if n else None,
         "peak_pss_gb": sampler.peak_pss / 2**30,
         "cpu_cores_used": sum(sampler.cpu.values()) / (time.perf_counter() - t_start),
-        "disk_read_gb": sampler.disk_read / 2**30,
-        # average over the run, not peak: a cold run averaging >1 GB/s on this laptop was
-        # served by a cache (Windows' cache of the virtual disk), not the SSD
-        "disk_mb_per_s": sampler.disk_read / 1e6 / (time.perf_counter() - t_start),
+        # measured batches only (see TreeSampler); start-up includes library re-reads
+        "disk_read_gb": disk_read / 2**30,
+        "startup_disk_read_gb": sampler.startup_disk_read / 2**30,
+        # average over the window, not peak: a cold run averaging >1 GB/s on this laptop
+        # was served by a cache (Windows' cache of the virtual disk), not the SSD
+        "disk_mb_per_s": disk_read / 1e6 / window_s if window_s > 0 else None,
         # bytes read from disk per byte of samples delivered (stored size): ~1 is ideal,
         # >1 means the format reads data it throws away (e.g. whole Parquet row groups)
-        "read_amplification": (sampler.disk_read / (n * cfg.batch_size * stored_per_sample)
+        "read_amplification": (disk_read / (n * cfg.batch_size * stored_per_sample)
                                if n and stored_per_sample else None),
         "wall_s": time.perf_counter() - t_start,
     })

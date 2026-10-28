@@ -23,8 +23,10 @@ twice (VM + Windows) in 15.7 GB, and Windows pages the VM's memory out under pre
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -66,15 +68,42 @@ def cold_reset(cfg: dict) -> dict:
     return {"cold_flush_gb": nbytes / 2**30, "cold_flush_s": time.perf_counter() - t0}
 
 
-def run_one(cfg: dict, timeout_s: int) -> dict:
+def _kill_group(pgid: int) -> None:
     try:
-        r = subprocess.run([sys.executable, "-m", "bench.harness", json.dumps(cfg)],
-                           capture_output=True, text=True, timeout=timeout_s, check=False)
-    except subprocess.TimeoutExpired:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:  # the whole group already exited
+        pass
+
+
+def run_isolated(cmd: list[str], timeout_s: float) -> tuple[int, str, str] | None:
+    """Run cmd in its own process group; None on timeout. The whole group is killed either
+    way: killing only the harness orphans its DataLoader workers (and Lance's forkserver),
+    which keep reading and holding memory through the next run's flush.
+
+    Output goes to temp files, not pipes: workers inherit the pipes, so communicate() would
+    wait for a leaked worker to exit and report a finished run as a timeout."""
+    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err:
+        p = subprocess.Popen(cmd, stdout=out, stderr=err, text=True, start_new_session=True)
+        try:
+            p.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            return None
+        finally:
+            _kill_group(p.pid)  # on timeout, and anything a finished harness leaked
+            p.wait()
+        out.seek(0)
+        err.seek(0)
+        return p.returncode, out.read(), err.read()
+
+
+def run_one(cfg: dict, timeout_s: int) -> dict:
+    r = run_isolated([sys.executable, "-m", "bench.harness", json.dumps(cfg)], timeout_s)
+    if r is None:
         return {"config": cfg, "error": f"timeout after {timeout_s}s"}
-    lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
-    if r.returncode != 0 or not lines:
-        return {"config": cfg, "error": (r.stderr or r.stdout).strip().splitlines()[-5:]}
+    returncode, stdout, stderr = r
+    lines = [ln for ln in stdout.splitlines() if ln.startswith("{")]
+    if returncode != 0 or not lines:
+        return {"config": cfg, "error": (stderr or stdout).strip().splitlines()[-5:]}
     return json.loads(lines[-1])
 
 
