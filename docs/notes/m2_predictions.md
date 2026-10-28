@@ -109,3 +109,65 @@ The real fix isn't the format, though, but **decoding cost**: decode JPEGs on th
 `torchvision.io.decode_jpeg(device='cuda')`) or store pre-resized images. At 6 full-resolution
 cameras every format is CPU-bound at ~10 samples/s per worker, so the GPU starves whatever the
 format is."
+
+## Scorecard (added 2026-10-28, after the runs; nothing above was edited)
+Sources: `bench/results/baseline-cold-20261027-215950.jsonl` and
+`fetch_vs_prep-cold-20261027-223633.jsonl` (harness at 8a15a68; reports in `docs/results/`).
+Cold, 3 repeats, medians (min–max).
+
+**Baseline (section 1)**
+| Reader | Predicted samples/s · read amp | Measured | Verdict |
+|---|---|---|---|
+| parquet_stream | ~40 · ~1× | 43 (34–43) · 0.8× | ✅ hit |
+| lance | ~35 · 1–1.5× | 43 (39–45) · 1.15× | ✅ hit, a bit faster |
+| wds | ~40 · ~1× | 33 (30–36) · 1.7× | ⚠️ throughput low, amplification missed |
+| parquet_map | ~2 · ~80× | 1.6 (1.4–1.7) · 65× | ✅ hit |
+
+- **Headline bet: held.** At 6 full-resolution cameras the three sane readers sit within
+  ~30% of each other because JPEG decode is the bottleneck. The per-worker model held:
+  43 / 4 ≈ 11 samples/s per worker (predicted 10).
+- **Ranking: partly missed.** It came out lance ≈ parquet_stream > wds ≫ parquet_map,
+  so "ship WebDataset or parquet_stream" should now read "Lance or parquet_stream".
+  wds being slowest wasn't predicted. Untested hypothesis: each worker's 256-sample shuffle
+  buffer (~450 MB of raw bytes) adds memory pressure. Peak PSS was 5.5 GB for wds and
+  4.2 GB for Lance on a 7.8 GB VM.
+- **GPU idle: overpredicted.** Measured 59–69%, against 75–78% predicted. Throughput was
+  higher than modelled, and H2D (10–13% of wall time) wasn't in the model.
+- **wds amplification of 1.7×, not ~1×:** filling the shuffle buffer reads samples that the
+  100 measured batches never consume. The model ignored buffer fill.
+- **parquet_map 65×, not 80×:** the 4.17 GB file partly stays in Linux's page cache, so
+  80× is the ceiling, reached only with no cache hits (see fetch vs prep).
+
+**Fetch vs prep (section 3)**
+| Reader | Predicted fetch-only | Measured fetch-only | Measured with decode |
+|---|---|---|---|
+| parquet_stream | ~190 (disk) | 144 (144–145) | 47 (44–48) |
+| wds | ~110 (disk) | 156 (83–157) | 31 (29–37) |
+| lance | ~100 (disk) | 156 (156–156) | 46 (44–46) |
+| parquet_map | 2–3 | 5 (4–6) | 3 (2–3) |
+
+- **Prep-bound vs fetch-bound: hit.** Decode cuts the sane readers by 3–5×.
+  parquet_map is the only fetch-bound reader.
+- **Disk ceilings: missed.** Fetch-only wds and Lance hit 156 samples/s. That's the
+  simulated step's ceiling (8 samples per ~51 ms), not the disk: wds streamed its tar shards
+  at ~470 MB/s, against the ~200 MB/s I assumed for a cold disk. With step 50 ms, fetch is
+  never the limit for these three, so the "~90% prep" share can't be measured at this step
+  time. A step-0 run would measure it.
+- **parquet_map amplification depends on spare memory:** 19× with decode off (4.7 GB peak)
+  vs 60× with decode on (6.2 GB peak). With decode off, more of the file stays cached, so
+  "80× from row groups" is really "up to 80×, minus whatever the page cache absorbs".
+
+**Sections 2 and 4–7:** not run yet.
+
+**What the first baseline taught (`baseline-cold-20261027-191437.jsonl`, kept as is)**
+- That run showed parquet_stream at 12 samples/s and two parquet_map timeouts. The rerun
+  didn't reproduce either, and two suites agree on parquet_stream (34–43 and 44–48).
+- Three harness bugs were found and fixed (8a15a68):
+  - library re-reads were counted as data;
+  - a timeout orphaned the DataLoader workers;
+  - pipes kept open by leaked workers made finished runs look like timeouts.
+- The orphans explain the slow runs that followed a timeout. They don't explain the first
+  parquet_map timeout, which had nothing before it, or a slow parquet_stream run after a
+  parquet_map run that finished normally. So part of that run is unexplained. The likeliest
+  cause is other activity on the laptop that evening (unproven).
+- Lesson: when a number disagrees with the model, rerun it before believing either.
