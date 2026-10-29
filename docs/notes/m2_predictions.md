@@ -171,3 +171,33 @@ Cold, 3 repeats, medians (min–max).
   parquet_map run that finished normally. So part of that run is unexplained. The likeliest
   cause is other activity on the laptop that evening (unproven).
 - Lesson: when a number disagrees with the model, rerun it before believing either.
+
+## Rerun on the second laptop (added 2026-10-29)
+Ryzen 9 9955HX, 32 GB / 16-CPU VM, RTX 5090 Laptop, NVMe at ~8 GB/s. Same dataset
+(`d6d8195201f5`, Parquet byte-identical). Sources: `baseline-cold-20261029-190527.jsonl`,
+`fetch_vs_prep-cold-20261029-191329.jsonl`; reports `docs/results/m2_*-rtx5090.md` (the
+first laptop's are now `*-rtx3060.md`). Cold = drop caches + 48 GB filler flush.
+
+| Reader | samples/s 3060 → 5090 | read amp 3060 → 5090 | fetch-only 5090 |
+|---|---|---|---|
+| parquet_map | 1.6 → **27** | 65× → **0.8×** | 49 |
+| parquet_stream | 43 → 57 | 0.8× → 0.8× | 156 (step ceiling) |
+| wds | 33 → 56 | 1.7× → 1.7× | 156 (step ceiling) |
+| lance | 43 → 52 | 1.15× → 1.2× | 156 (step ceiling) |
+
+- **Headline bet holds on both machines.** The three sane readers are tied (52–57), all
+  decode-bound: fetch-only every one hits the 50 ms step's ceiling. ~14 samples/s per worker.
+- **The wds gap closed** (33 → 56, now level with the others). Consistent with the
+  memory-pressure hypothesis from the 8 GB VM, though not a direct test of it.
+- **parquet_map's 65× read amplification was a memory artifact, not a format property.**
+  Here its start-up read is 3.4 GB of the 4.17 GB file: the first few batches touch nearly
+  every one of the ~49 row groups. With a 32 GB VM the whole file then stays in the page
+  cache, so later row-group re-reads cost CPU (7.2 cores, the most of any reader:
+  re-decompressing a row group per sample) but no disk. On the 8 GB VM the file plus ~6 GB of
+  worker memory didn't fit, so every re-read went to disk. "Cold" only describes its first
+  ~3 s here. This is reality check #1 in PLAN.md coming true: the dataset fits in RAM, so a
+  random-access reader is benchmarking the page cache. The streaming readers are unaffected
+  (each sample is read once per epoch).
+- **Simulated step overruns** 5–10 ms (52–60 ms actual for 50 ms) in decode runs, flagged in
+  the reports. Not investigated yet; likely H2D on the default stream serializing behind the
+  spin. It lowers the throughput ceiling slightly; it doesn't change the ranking.

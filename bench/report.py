@@ -3,12 +3,15 @@
     uv run python -m bench.report bench/results/workers-warm-20261025-*.jsonl
 
 Groups runs by reader + the config fields that vary within the files, reports the median
-over repeats (with min–max when there are several), and writes docs/results/m2_<name>.md.
+over repeats (with min–max when there are several), and writes
+docs/results/m2_<suite>-<cache>[-<gpu>].md: one file per machine, so a rerun on new hardware
+never overwrites the old machine's numbers.
 Environment (VM memory, /dev/shm, commit) is printed in the header, so a number is never
 separated from the machine it came from.
 """
 
 import json
+import re
 import statistics
 import sys
 from collections import defaultdict
@@ -77,6 +80,12 @@ def _step_warnings(runs: list[dict]) -> list[str]:
              "use more batches or warm-up.")] if bad else []
 
 
+def machine_slug(gpu: str | None) -> str:
+    """'NVIDIA GeForce RTX 5090 Laptop GPU' -> 'rtx5090'; '' when unknown."""
+    m = re.search(r"RTX\s*(\d{4})", gpu or "")
+    return f"rtx{m.group(1)}" if m else ""
+
+
 def main(argv=None) -> Path:
     paths = [Path(p) for p in (argv if argv is not None else sys.argv[1:])]
     runs = load(paths)
@@ -85,6 +94,8 @@ def main(argv=None) -> Path:
     fits = {r.get("fits_in_page_cache") for r in runs if "fits_in_page_cache" in r}
     # <suite>-<cache>-<date>-<time>.jsonl -> <suite>-<caches>
     name = paths[0].stem.split("-")[0] + "-" + "-".join(sorted(c for c in cache if c))
+    if slug := machine_slug(env.get("gpu")):
+        name += f"-{slug}"
     md = "\n".join([
         f"# M2 benchmark: {name}",
         "",
