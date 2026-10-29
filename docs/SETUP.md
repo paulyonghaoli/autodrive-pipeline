@@ -5,17 +5,19 @@
 ## 1. GPU in WSL
 - Update the **Windows** NVIDIA driver (Game Ready or Studio, any recent one). WSL gets CUDA through it. **Don't install a Linux NVIDIA driver inside WSL.**
 - In PowerShell: `wsl --update`, then `wsl -d Ubuntu`.
-- In Ubuntu: `nvidia-smi` should list the RTX 3060.
+- In Ubuntu: `nvidia-smi` should list the RTX 5090 Laptop GPU (24 GB).
 
 ## 2. Give WSL a fixed memory size (it matters for the benchmark)
-By default WSL2 gets 50% of host RAM (~8 GB here). Pin it, so every benchmark result is recorded against a known number. Create `C:\Users\paull\.wslconfig`:
+By default WSL2 gets 50% of host RAM. Pin it, so every benchmark result is recorded against a known number. `C:\Users\paull\.wslconfig`:
 
 ```ini
 [wsl2]
-memory=8GB
+memory=32GB
 ```
 
-Then run `wsl --shutdown` from PowerShell. Leave the CPU count at the default (all 20), since the worker-scaling suite needs every core. **Don't go higher on a 16 GB machine:** a 12 GB VM made Windows page the VM's own memory out to its pagefile (10.3 GB committed, 3.6 GB in RAM), so "cached" reads ran at disk speed. That's also why M2 measures cold reads (see "Commands you'll need later").
+Then run `wsl --shutdown` from PowerShell. Leave the CPU count at the default (all 32 threads), since the worker-scaling suite needs every core.
+
+**Machines.** Results before 2026-10-29 came from the first laptop (i7-12700H, 20 threads, 15.7 GB RAM, RTX 3060 6 GB, 8 GB VM). There a 12 GB VM made Windows page the VM's own memory out to its pagefile (10.3 GB committed, 3.6 GB in RAM), so "cached" reads ran at disk speed; that's also why M2 measures cold reads (see "Commands you'll need later"). The current laptop is a Ryzen 9 9955HX (16 cores / 32 threads), 64 GB RAM and an RTX 5090 Laptop GPU (24 GB) with a 32 GB VM. Re-run M2 baselines here rather than mixing numbers across machines; `bench.run` records VM memory with every result.
 
 ## 3. Base tools (in Ubuntu)
 ```bash
@@ -27,15 +29,17 @@ exec $SHELL
 ## 4. Docker
 Docker Desktop → Settings → Resources → WSL integration → enable **Ubuntu**. Check from Ubuntu with `docker run --rm hello-world`.
 
-## 5. Move the repo into WSL
-The repo was scaffolded at `C:\Users\paull\Documents\projects\autodrive-pipeline`. Working from `/mnt/c` is slow (9P file sharing), so make the WSL copy the real one:
+## 5. Clone the repo inside WSL
+Working from `/mnt/c` is slow (9P file sharing), so the repo lives on the WSL filesystem:
 
 ```bash
-git clone /mnt/c/Users/paull/Documents/projects/autodrive-pipeline ~/autodrive-pipeline
-cd ~/autodrive-pipeline
+gh auth login --hostname github.com --git-protocol https --web
+mkdir -p ~/projects && cd ~/projects
+gh repo clone paulyonghaoli/autodrive-pipeline
+cd autodrive-pipeline
 ```
 
-Once you've created a GitHub repo, push from here and stop using the Windows copy. In an editor, open `\\wsl$\Ubuntu\home\<you>\autodrive-pipeline` as the session folder. In VS Code, run `code .` from Ubuntu (needs the WSL extension).
+In an editor, open `\\wsl.localhost\Ubuntu-24.04\home\<you>\projects\autodrive-pipeline` as the session folder. In VS Code, run `code .` from Ubuntu (needs the WSL extension).
 
 ## 6. nuScenes-mini
 1. Register at nuscenes.org and accept the terms (CC BY-NC-SA 4.0). Download **Full dataset (v1.0) → Mini** (`v1.0-mini.tgz`, ~4 GB). You do this step yourself.
@@ -70,7 +74,7 @@ sudo -n /usr/local/sbin/drop-caches && echo "cold cache OK"
 ```
 Undo with `sudo rm /etc/sudoers.d/drop-caches /usr/local/sbin/drop-caches`.
 
-**Why a drop isn't enough on WSL2:** WSL's disk is one virtual-disk file on C:, and Windows caches that file too. `drop-caches` only empties Linux's cache, so the first GBs after a drop still came back at 1.5–2.1 GB/s from Windows' memory. `bench.run` therefore also streams ~8 GB of unrelated data before each cold run, and records disk MB/s per run as evidence. Keep the VM at 8 GB on this 16 GB laptop: at 12 GB, Windows paged the VM's own memory out to its pagefile.
+**Why a drop isn't enough on WSL2:** WSL's disk is one virtual-disk file on C:, and Windows caches that file too. `drop-caches` only empties Linux's cache, so the first GBs after a drop still came back at 1.5–2.1 GB/s from Windows' memory. `bench.run` therefore also streams ~8 GB of unrelated data before each cold run, and records disk MB/s per run as evidence. `FLUSH_GB` in `bench/run.py` was sized for the first laptop (8 GB VM on 15.7 GB); with 64 GB of host RAM Windows can cache far more of the virtual disk, so revisit it (and check the recorded disk MB/s) before trusting cold numbers on the current machine.
 
 ```bash
 # profile a DataLoader worker (M2)
