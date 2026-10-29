@@ -41,8 +41,15 @@ devkit-fixtures:  ## reference projections from the devkit, for the golden test
 
 MATERIALIZE := uv run dagster asset materialize -m ingest.definitions
 
+# Every raw table and dbt model, not just the upstream closure of the M1 assets: that closure
+# needs 5 of the 13 dlt tables, but nuscenes_raw is one multi-asset that can't be subset, and
+# dbt's relationship tests read staging models (stg_log, stg_ego_pose, ...) outside it.
+# On a machine that had run before, the missing tables already existed and hid both.
+INGEST_SELECT := group:raw or key:"staging/*" or key:"intermediate/*" \
+	or +key:sync_report or +key:ego_motion_shift or +key:projection_mosaics
+
 ingest: dbt-parse ## M1: raw load, dbt models + tests, time sync, projection QA
-	$(MATERIALIZE) --select '*sync_report,*ego_motion_shift,*projection_mosaics'
+	$(MATERIALIZE) --select '$(INGEST_SELECT)'
 
 # Partitioned by scene, so it can't share a run with the unpartitioned assets above.
 # One run covers every scene (single-run backfill); finished scenes are reused.

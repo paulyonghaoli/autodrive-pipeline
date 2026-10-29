@@ -164,7 +164,7 @@ def sync_report(context: AssetExecutionContext) -> MaterializeResult:
                              false)::int) filter (ref_is_key_frame)       as keyframe_agreement
             from m
             group by channel
-            order by sync_mode desc, offset_ms
+            order by sync_mode desc, offset_ms, channel  -- radars tie at offset 0
         """)
         report = con.execute("select * from sync.sync_report").fetchall()
         names = [d[0] for d in con.description]
@@ -184,7 +184,7 @@ def sync_report(context: AssetExecutionContext) -> MaterializeResult:
             select c.channel, list(c.match_rate order by c.tolerance_ms)
             from sync.sync_tolerance_curve c join sync.sync_report r using (channel)
             group by c.channel, r.sync_mode, r.offset_ms
-            order by r.sync_mode desc, r.offset_ms
+            order by r.sync_mode desc, r.offset_ms, c.channel
         """).fetchall()
         curve = [(ch, *rates) for ch, rates in long]
 

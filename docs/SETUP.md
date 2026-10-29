@@ -15,9 +15,9 @@ By default WSL2 gets 50% of host RAM. Pin it, so every benchmark result is recor
 memory=32GB
 ```
 
-Then run `wsl --shutdown` from PowerShell. Leave the CPU count at the default (all 32 threads), since the worker-scaling suite needs every core.
+Then run `wsl --shutdown` from PowerShell. The VM has 16 CPUs (`nproc` = 16, out of the host's 32 threads); that's intended. The worker-scaling suite tops out at 8 workers, so 16 leaves headroom for the main process and decode threads.
 
-**Machines.** Results before 2026-10-29 came from the first laptop (i7-12700H, 20 threads, 15.7 GB RAM, RTX 3060 6 GB, 8 GB VM). There a 12 GB VM made Windows page the VM's own memory out to its pagefile (10.3 GB committed, 3.6 GB in RAM), so "cached" reads ran at disk speed; that's also why M2 measures cold reads (see "Commands you'll need later"). The current laptop is a Ryzen 9 9955HX (16 cores / 32 threads), 64 GB RAM and an RTX 5090 Laptop GPU (24 GB) with a 32 GB VM. Re-run M2 baselines here rather than mixing numbers across machines; `bench.run` records VM memory with every result.
+**Machines.** Results before 2026-10-29 came from the first laptop (i7-12700H, 20 threads, 15.7 GB RAM, RTX 3060 6 GB, 8 GB VM). There a 12 GB VM made Windows page the VM's own memory out to its pagefile (10.3 GB committed, 3.6 GB in RAM), so "cached" reads ran at disk speed; that's also why M2 measures cold reads (see "Commands you'll need later"). The current laptop is a Ryzen 9 9955HX (16 cores / 32 threads), 64 GB RAM and an RTX 5090 Laptop GPU (24 GB) with a 32 GB, 16-CPU VM. Re-run M2 baselines here rather than mixing numbers across machines; `bench.run` records VM memory with every result.
 
 ## 3. Base tools (in Ubuntu)
 ```bash
@@ -74,7 +74,7 @@ sudo -n /usr/local/sbin/drop-caches && echo "cold cache OK"
 ```
 Undo with `sudo rm /etc/sudoers.d/drop-caches /usr/local/sbin/drop-caches`.
 
-**Why a drop isn't enough on WSL2:** WSL's disk is one virtual-disk file on C:, and Windows caches that file too. `drop-caches` only empties Linux's cache, so the first GBs after a drop still came back at 1.5–2.1 GB/s from Windows' memory. `bench.run` therefore also streams ~8 GB of unrelated data before each cold run, and records disk MB/s per run as evidence. `FLUSH_GB` in `bench/run.py` was sized for the first laptop (8 GB VM on 15.7 GB); with 64 GB of host RAM Windows can cache far more of the virtual disk, so revisit it (and check the recorded disk MB/s) before trusting cold numbers on the current machine.
+**Why a drop isn't enough on WSL2:** WSL's disk is one virtual-disk file on C:, and Windows caches that file too. `drop-caches` only empties Linux's cache, so the first GBs after a drop still came back at 1.5–2.1 GB/s from Windows' memory. `bench.run` therefore also streams `FLUSH_GB` of a filler file (`$DATA_OUT/flush/filler.bin`, created on first use) before each cold run. It's 48 GB on the current laptop: more than the ~32 GB Windows has left beside the VM. `scripts/calibrate_flush.py` measures whether a flush changes re-read speed; here it doesn't (~8 GB/s either way, the NVMe's own speed), so the flush is sized to rule Windows' cache out rather than tuned from a measurement.
 
 ```bash
 # profile a DataLoader worker (M2)

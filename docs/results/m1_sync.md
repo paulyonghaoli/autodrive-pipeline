@@ -13,9 +13,9 @@ Match rate uses 10 ms on the residual for triggered sensors, 40 ms for free-runn
 | CAM_BACK | triggered | -10.358 | 3935 | 0.588 | 0.546 | 2.534 | 6.246 | 0.000 | 1.000 |
 | CAM_BACK_LEFT | triggered | -0.481 | 3935 | 0.590 | 0.553 | 2.546 | 6.276 | 0.000 | 1.000 |
 | RADAR_BACK_LEFT | free_running | 0.000 | 3935 | 0.983 | 18.703 | 35.011 | 39.815 | 0.638 | 1.000 |
-| RADAR_FRONT_LEFT | free_running | 0.000 | 3935 | 0.996 | 18.264 | 34.890 | 39.717 | 0.629 | 1.000 |
 | RADAR_BACK_RIGHT | free_running | 0.000 | 3935 | 0.978 | 18.151 | 34.769 | 39.994 | 0.631 | 1.000 |
 | RADAR_FRONT | free_running | 0.000 | 3935 | 0.995 | 18.712 | 35.560 | 39.888 | 0.654 | 1.000 |
+| RADAR_FRONT_LEFT | free_running | 0.000 | 3935 | 0.996 | 18.264 | 34.890 | 39.717 | 0.629 | 1.000 |
 | RADAR_FRONT_RIGHT | free_running | 0.000 | 3935 | 0.993 | 18.341 | 34.856 | 39.338 | 0.632 | 1.000 |
 
 ## Match rate by tolerance on |residual| (ms)
@@ -29,7 +29,7 @@ Match rate uses 10 ms on the residual for triggered sensors, 40 ms for free-runn
 | CAM_BACK | 0.536 | 0.587 | 0.588 | 0.588 | 0.588 | 0.588 | 0.984 | 0.999 |
 | CAM_BACK_LEFT | 0.534 | 0.589 | 0.590 | 0.590 | 0.590 | 0.590 | 0.988 | 1.000 |
 | RADAR_BACK_LEFT | 0.061 | 0.140 | 0.271 | 0.528 | 0.808 | 0.983 | 0.988 | 1.000 |
-| RADAR_FRONT_RIGHT | 0.058 | 0.136 | 0.270 | 0.540 | 0.815 | 0.993 | 0.996 | 1.000 |
 | RADAR_BACK_RIGHT | 0.053 | 0.136 | 0.267 | 0.539 | 0.799 | 0.978 | 0.984 | 1.000 |
 | RADAR_FRONT | 0.059 | 0.138 | 0.262 | 0.534 | 0.805 | 0.995 | 0.996 | 1.000 |
 | RADAR_FRONT_LEFT | 0.055 | 0.137 | 0.273 | 0.545 | 0.818 | 0.996 | 0.998 | 1.000 |
+| RADAR_FRONT_RIGHT | 0.058 | 0.136 | 0.270 | 0.540 | 0.815 | 0.993 | 0.996 | 1.000 |

@@ -12,12 +12,18 @@ Under WSL2 there are two caches in front of it:
      work for the drop-caches script, see docs/SETUP.md);
   2. Windows' cache of the VM's virtual disk file, which drop_caches can't touch. A drop
      alone still served the first ~2.5 GB at 1.6-2.1 GB/s from Windows' memory.
-So before each cold run: drop, stream ~FLUSH_GB of *other* data through (evicting the
-target's blocks from Windows' cache), drop again. ~30-60 s per run. Each result records
-disk MB/s, so a run that hit a cache anyway is visible (GB/s = cache, not disk).
+So before each cold run: drop, stream FLUSH_GB of a dedicated filler file through (evicting
+the target's blocks from Windows' cache), drop again. Each result records disk MB/s.
 
-Warm is kept for completeness but isn't reliable on this host: the same data is cached
-twice (VM + Windows) in 15.7 GB, and Windows pages the VM's memory out under pressure.
+FLUSH_GB must exceed what Windows can cache beside the VM (host RAM - VM memory). On the
+first laptop (8 GB VM, 15.7 GB host) cache hits read at 1.6-2.1 GB/s against a few hundred
+MB/s from disk, so they showed in disk MB/s. On the current one (32 GB VM, 64 GB host, NVMe
+at ~8 GB/s) scripts/calibrate_flush.py measured the same ~8 GB/s with or without a flush, so
+disk MB/s can no longer tell cache from disk. The flush is sized to make Windows' cache
+irrelevant instead: 48 GB > the ~32 GB Windows has left, and it costs ~7 s at 8 GB/s.
+
+Warm is kept for completeness but wasn't reliable on the first laptop: the same data was
+cached twice (VM + Windows) in 15.7 GB, and Windows paged the VM's memory out under pressure.
 """
 
 import argparse
@@ -32,11 +38,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from bench.suites import DEFAULT_VARIANT, SUITES
+from bench.suites import SUITES
 
 load_dotenv()
 RESULTS = Path(__file__).parent / "results"
-FLUSH_GB = 8  # > what Windows can cache next to an 8 GB VM on a 15.7 GB machine
+FLUSH_GB = 48  # > what Windows can cache beside a 32 GB VM on a 64 GB host (see above)
+CHUNK = 8 << 20
 # A root-owned one-purpose script, allowed without a password by a sudoers rule
 # (docs/SETUP.md). Narrower than allowing `sh -c ...`, which would allow anything.
 DROP_CACHES = ["sudo", "-n", "/usr/local/sbin/drop-caches"]
@@ -49,23 +56,39 @@ def drop_caches() -> None:
                  f"(docs/SETUP.md): {r.stderr.strip()}")
 
 
-def cold_reset(cfg: dict) -> dict:
-    """Empty both caches for this config's files. Returns what the flush did."""
-    out = Path(os.environ["DATA_OUT"])
-    version = (out / "samples" / "latest").resolve().name
-    target = out / "formats" / version / (cfg.get("variant") or DEFAULT_VARIANT[cfg["reader"]])
-    others = sorted(f for d in (out / "formats" / version).iterdir() if d.is_dir() and d != target
-                    for f in d.rglob("*") if f.is_file())
+def filler_path() -> Path:
+    return Path(os.environ["DATA_OUT"]) / "flush" / "filler.bin"
+
+
+def ensure_file(path: Path, gb: float) -> None:
+    """Create path with at least gb GB of incompressible bytes, unless it already has them."""
+    want = int(gb * 2**30)
+    if path.exists() and path.stat().st_size >= want:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    block = os.urandom(CHUNK)  # repeated, but distinct from anything else on disk
+    print(f"writing {gb:.0f} GB to {path} ...", flush=True)
+    with open(path, "wb") as f:
+        f.writelines(block for _ in range(want // CHUNK))
+        os.fsync(f.fileno())
+
+
+def read_file(path: Path, limit: int | None = None) -> tuple[int, float]:
+    """Read up to limit bytes unbuffered; returns (bytes, seconds)."""
+    t0, n = time.perf_counter(), 0
+    with open(path, "rb", buffering=0) as f:
+        while (limit is None or n < limit) and (chunk := f.read(CHUNK)):
+            n += len(chunk)
+    return n, time.perf_counter() - t0
+
+
+def cold_reset() -> dict:
+    """Empty both caches. Returns what the flush did."""
+    ensure_file(filler_path(), FLUSH_GB)
     drop_caches()
-    t0, nbytes = time.perf_counter(), 0
-    for f in others:  # stream unrelated files until Windows' cache has turned over
-        with open(f, "rb", buffering=0) as fh:
-            while chunk := fh.read(8 << 20):
-                nbytes += len(chunk)
-        if nbytes >= FLUSH_GB << 30:
-            break
+    nbytes, seconds = read_file(filler_path(), FLUSH_GB << 30)  # turn Windows' cache over
     drop_caches()  # and drop the flush data itself from Linux's cache
-    return {"cold_flush_gb": nbytes / 2**30, "cold_flush_s": time.perf_counter() - t0}
+    return {"cold_flush_gb": nbytes / 2**30, "cold_flush_s": seconds}
 
 
 def _kill_group(pgid: int) -> None:
@@ -125,7 +148,7 @@ def main(argv=None) -> Path:
         for i, cfg in enumerate(configs):
             flush = {}
             if a.cache == "cold" and a.suite != "smoke":
-                flush = cold_reset(cfg)
+                flush = cold_reset()
             elif a.cache == "cold":
                 drop_caches()  # smoke: plumbing only, skip the slow flush
             elif cfg["reader"] != warmed and a.suite != "smoke":  # smoke: plumbing only
