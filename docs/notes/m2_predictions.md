@@ -347,3 +347,24 @@ Compare samples/s, not that column.
   /dev/shm and the H2D copy stay. Not profiled yet.
 - **The one-sentence bet, revised:** the format doesn't matter on this machine; where the
   JPEG gets decoded does. GPU decode takes the loader from 40% to ~0% GPU idle.
+
+### Overlapping the GPU decode with the step (added 2026-10-30)
+`decode_jpeg(device="cuda")` blocks its caller for the whole decode (~32 ms for 48 images),
+so a side CUDA stream alone doesn't overlap anything (decode then step: 86 ms). New
+`overlap_decode`: a one-thread pool decodes batch n+1 on its own stream while step n runs;
+`gpu_decode_fraction` is then only the exposed wait. Source: `overlap-cold-20261030-180708.jsonl`; report
+`docs/results/m2_overlap-cold-x16-rtx5090.md`. ×16, cold, 3 repeats, 50 ms step.
+
+| Reader | serial nvJPEG | overlapped nvJPEG | GPU idle | exposed decode |
+|---|---|---|---|---|
+| parquet_stream | 88 | **142** | 3% | 4% |
+| wds | 89 | **150** | 1% | 2% |
+| lance | 90 | **150** | 1% | 1% |
+
+- **Within ~5% of the step's ceiling** (~156 samples/s), from 55–56 with PIL: **2.7×**, with
+  the GPU idle 1–3% instead of 42%, on 3–4 CPU cores instead of 5.5.
+- **No step overruns in this suite**, for the first time; consistent with the lead above that
+  the overrun comes from busy workers competing with the main process.
+- **Caveat:** the simulated step is a spin kernel that leaves most of the GPU free, so decode
+  runs beside it at full speed. A real model would compete with nvJPEG for SMs and memory
+  bandwidth, so the overlap would be less perfect. That would need a real model step to measure.

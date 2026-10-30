@@ -40,6 +40,8 @@ SUITES = {
     # GPU, at the baseline step and at step 0 (how fast can the loader alone go?)
     "decoder": [{**BASE, "reader": r, "decoder": d, "step_ms": s}
                 for r in READERS[1:] for d in ["pil", "turbo", "nvjpeg"] for s in [50.0, 0.0]],
+    # nvJPEG decode serial vs overlapped with the step (a decode thread on its own stream)
+    "overlap": _grid("overlap_decode", [False, True], readers=READERS[1:], decoder="nvjpeg"),
     # Shuffle off = sequential reads: the ceiling each format can reach
     "shuffle": _grid("shuffle", [False, True]),
 }

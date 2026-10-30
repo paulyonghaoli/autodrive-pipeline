@@ -59,6 +59,10 @@ class RunConfig:
     # pil = PIL in the workers (the original); turbo = torchvision's libjpeg-turbo in the
     # workers; nvjpeg = workers ship encoded JPEGs, the main process decodes on the GPU
     decoder: str = "pil"
+    # nvjpeg only: decode batch n+1 in a thread, on its own CUDA stream, while step n runs
+    # (decode_jpeg blocks its caller, so a stream alone doesn't overlap). gpu_decode_fraction
+    # is then only the exposed part: the time the main loop waits for the decode to finish.
+    overlap_decode: bool = False
     pin_memory: bool = True
     to_device: bool = True
     mp_context: str = "auto"  # fork | forkserver | spawn; auto = forkserver for lance
@@ -247,8 +251,20 @@ def run(cfg: RunConfig) -> dict:
     gpu_decode = cfg.decode and cfg.decoder == "nvjpeg"
     if gpu_decode and not step.cuda:
         raise RuntimeError("decoder=nvjpeg needs CUDA")
+    if cfg.overlap_decode and not gpu_decode:
+        raise ValueError("overlap_decode needs decoder=nvjpeg")
     if gpu_decode:
+        from concurrent.futures import ThreadPoolExecutor
+
         from torchvision.io import decode_jpeg
+        decode_stream = torch.cuda.Stream()
+
+        def gpu_decode_batch(jpegs):
+            with torch.cuda.stream(decode_stream):
+                images = torch.stack(decode_jpeg(jpegs, device=device))
+            decode_stream.synchronize()
+            return images
+        pool, pending = ThreadPoolExecutor(1), None
     waits, h2ds, decs, steps = [], [], [], []
     first_batch_s = None
     for i in range(cfg.warmup_batches + cfg.n_batches):
@@ -268,8 +284,12 @@ def run(cfg: RunConfig) -> dict:
             torch.cuda.synchronize()
         t2 = time.perf_counter()
         if gpu_decode:  # GPU time the model doesn't get: counted apart from wait and step
-            torch.stack(decode_jpeg(images, device=device))
-            torch.cuda.synchronize()
+            if cfg.overlap_decode:  # step this batch's predecessor; decode this one meanwhile
+                if pending is not None:
+                    pending.result()
+                pending = pool.submit(gpu_decode_batch, images)
+            else:
+                gpu_decode_batch(images)
         t2d = time.perf_counter()
         step(cfg.step_ms)
         t3 = time.perf_counter()
@@ -283,6 +303,8 @@ def run(cfg: RunConfig) -> dict:
     t_end = time.perf_counter()  # end of the disk window: worker shutdown isn't measured
     sampler.sample()
     disk_read = sampler.disk_read  # before shutdown: the sampler thread keeps updating it
+    if gpu_decode:
+        pool.shutdown()
     del it  # shut workers down before the final sample
     sampler.stop()
     if sampler.steady_at is None:  # no warm-up: the window is the whole run

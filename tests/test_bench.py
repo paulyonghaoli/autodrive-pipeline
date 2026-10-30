@@ -56,3 +56,16 @@ def test_other_decoders_run(decoder):
     assert r["batches"] == 2
     # only GPU decoding spends time between H2D and the step
     assert (r["gpu_decode_fraction"] > 0.01) == (decoder == "nvjpeg")
+
+
+def test_overlapped_gpu_decode_hides_most_of_it():
+    import torch
+
+    from bench.harness import RunConfig, run
+    if not torch.cuda.is_available():
+        pytest.skip("nvjpeg needs CUDA")
+    kw = {"reader": "wds", "decoder": "nvjpeg", "num_workers": 2, "n_batches": 6,
+          "warmup_batches": 2, "step_ms": 60, "shuffle": False}
+    serial, overlap = run(RunConfig(**kw)), run(RunConfig(**kw, overlap_decode=True))
+    assert overlap["batches"] == serial["batches"] == 6
+    assert overlap["gpu_decode_fraction"] < serial["gpu_decode_fraction"] / 2
