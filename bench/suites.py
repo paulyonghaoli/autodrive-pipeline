@@ -22,13 +22,17 @@ SUITES = {
     "smoke": [{**BASE, "reader": r, "num_workers": 2, "n_batches": 3, "warmup_batches": 1,
                "cameras": 1, "shuffle": False} for r in READERS],
     "baseline": [{**BASE, "reader": r} for r in READERS],
-    "workers": _grid("num_workers", [0, 1, 2, 4, 8]),
+    # parquet_map at x16 holds whole decoded row groups per worker: 19 GB PSS at 2 workers,
+    # ~27 GB at 4, so 4+ exhausts a 31 GB VM. It stops at 2; the others go to 8.
+    "workers": _grid("num_workers", [0, 1, 2, 4, 8], readers=READERS[1:])
+               + _grid("num_workers", [0, 1, 2], readers=["parquet_map"]),
     "step": _grid("step_ms", [0.0, 10.0, 50.0, 200.0]),
     # Column projection: Parquet/Lance read one camera's column; WebDataset reads all six
     "cameras": _grid("cameras", [1, 6]),
     # Fetch-only vs full decode: separates I/O stalls from CPU (decode) stalls
     "fetch_vs_prep": _grid("decode", [False, True]),
-    "prefetch": _grid("prefetch_factor", [2, 4, 8]),
+    # Not parquet_map: deeper prefetch adds memory it doesn't have, to a reader at ~9 samples/s
+    "prefetch": _grid("prefetch_factor", [2, 4, 8], readers=READERS[1:]),
     # Worker start-up cost; Lance needs forkserver/spawn, so what does that cost the others?
     "mp_context": _grid("mp_context", ["fork", "forkserver", "spawn"],
                         readers=["parquet_stream", "wds"]),

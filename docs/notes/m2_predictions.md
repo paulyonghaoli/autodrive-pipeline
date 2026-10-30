@@ -231,3 +231,85 @@ all over 2 × 31.3 GB), as PLAN.md reality check #1 asks. Sources:
   Parquet starved the GPU 89% of the time with 84× read amplification; streaming Parquet,
   WebDataset and Lance all reached ~56 samples/s (≈50% idle), limited by JPEG decode, not
   storage: with decode off they hit the step's ceiling (1% idle)."
+
+### The remaining suites at ×16 (added 2026-10-30)
+Same machine and dataset as above, cold, 3 repeats, medians. Sources:
+`step-cold-20261029-220152.jsonl`, `workers-cold-20261030-102747.jsonl`,
+`cameras-cold-20261030-112540.jsonl`, `shuffle-cold-20261030-114139.jsonl`,
+`prefetch-cold-20261030-115946.jsonl`, `mp_context-cold-20261030-121511.jsonl`; reports
+`docs/results/m2_<suite>-cold-x16-rtx5090.md`. No run errored.
+
+**Suites cut to fit memory.** The first `workers` attempt was killed under memory pressure
+during parquet_map at 4 workers (partial file `workers-cold-20261030-091111.jsonl`, not
+used). parquet_map holds whole decoded row groups per worker: 10.5 GB PSS at 0–1 workers,
+19 GB at 2, ~27 GB at 4, on a 31 GB VM. So `workers` stops parquet_map at 2 and `prefetch`
+leaves it out (`bench/suites.py`). The shared-memory guard can't catch this: the memory is
+Arrow's, inside the workers, not batches in flight.
+
+**Workers (section 2)**
+| Workers | Predicted (any sane reader) | parquet_stream | wds | lance | parquet_map |
+|---|---|---|---|---|---|
+| 0 | ~9 | 21 | 20 | 20 | 8 |
+| 1 | ~10 | 23 | 22 | 22 | 10 |
+| 2 | ~20 | 40 | 41 | 39 | 16 |
+| 4 | ~40 | 58 | 57 | 56 | (out of memory) |
+| 8 | disk-bound ~100–110 | 64 | 64 | 62 | (not run) |
+
+- **0 workers: missed, ~2× faster than modelled.** The main process used ~1.8 cores, so decode
+  isn't single-threaded there (PIL or torch threads; not checked).
+- **1 worker ≈ 0 workers.** Overlapping load with the step buys almost nothing when one
+  process' decode is the limit either way.
+- **Scaling: sub-linear, as predicted, but earlier.** 4 → 8 workers gives +10% throughput for
+  +45% CPU (5.8 → 8.4 cores) and +50% PSS. Not disk: streaming readers read ≤155 MB/s
+  against an ~8 GB/s NVMe. 16 vCPUs shared with the main process and the simulated GPU spin
+  is the likelier ceiling. GPU idle is still ~35% at 8 workers.
+- **The shared-memory skip didn't happen** (predicted for the 8 GB VM): /dev/shm is 15.7 GB here.
+
+**Cameras (section 4)**
+| Reader | Predicted 1-cam | Measured 6 → 1 cam |
+|---|---|---|
+| parquet_stream | ~4×, ~160/s | 59 → **151** (2.6×) |
+| wds | ~2.5×, ~100–110/s (disk) | 58 → **152** (2.6×) |
+| lance | ~3.5×, ~120/s | 59 → **150** (2.5×) |
+| parquet_map | ~5×, ~10/s | 8 → 43 (5.4×) |
+
+- All three streaming readers hit the 50 ms step's ceiling (1% GPU idle). The ratios are
+  capped by that ceiling, so "2.6×" is a floor, not the decode speed-up.
+- **wds: missed.** Reading all six JPEGs to use one cost nothing: it read 388 MB/s against
+  82–91 for the column-projecting formats, still far under the disk's ceiling. Row-oriented
+  storage would pay on S3 or a slower disk, not here.
+- **parquet_map: hit** (5.4× vs ~5×).
+
+**Shuffle (section 5)**
+- **parquet_map: direction hit, size missed.** 57 → 8 samples/s (7×, predicted 15–20×), read
+  amplification 0.9× → 84×. Unshuffled it ties the streaming readers, so all of its cost is
+  random access.
+- **Others: hit** (predicted <20% loss). parquet_stream and Lance lose nothing; wds ~3%,
+  from shuffle-buffer fill (read amplification 1.0× → 1.4×). Lance gets true global shuffle
+  for free.
+
+**Step time (not predicted)**
+- Streaming readers deliver 56–59 samples/s at every step from 0 to 50 ms, so at a 0 ms
+  step the GPU is idle 73–81%. Only the 200 ms step hides the loader (38/s, 0% idle).
+- parquet_map is 8–9 samples/s at every step and still leaves the GPU 76% idle at 200 ms.
+- **H2D is 19–27% of wall time at step 0**, and ~20% at every worker count: a fixed cost
+  workers don't hide. Pinned memory and a separate copy stream are the obvious next test.
+
+**Prefetch and start method (not predicted)**
+- Prefetch 2/4/8: 58–61 samples/s for every streaming reader. Prefetch smooths jitter; it
+  can't add decode capacity.
+- fork / forkserver / spawn: 57–59 samples/s; forkserver and spawn cost ~1 GB more PSS.
+  Lance's need for forkserver/spawn costs nothing measurable in steady state.
+
+**Unexplained**
+- Identical baseline configs read ~49–53% GPU idle in the `baseline` suite (2026-10-29) but
+  ~37–44% in today's suites, at the same ~56–60 samples/s. Same commit, same data. Not
+  investigated; rerun one baseline before quoting either.
+- The simulated step still overruns by >10% in most decode runs (flagged in every report).
+
+**What this changes in the bet.** The format question is settled for this machine: the three
+streaming readers are interchangeable at every setting except shuffle, where Lance is the
+only one with real global shuffle at no cost. Nothing in the loader's knobs (workers past 4,
+prefetch, start method) closes the gap; only less decode does (1 camera: 1% idle). The next
+experiment is the fix itself: GPU JPEG decode or pre-resized images, measured against this
+baseline.
