@@ -201,3 +201,33 @@ first laptop's are now `*-rtx3060.md`). Cold = drop caches + 48 GB filler flush.
 - **Simulated step overruns** 5–10 ms (52–60 ms actual for 50 ms) in decode runs, flagged in
   the reports. Not investigated yet; likely H2D on the default stream serializing behind the
   spin. It lowers the throughput ceiling slightly; it doesn't change the ranking.
+
+### At 2× VM memory (×16 replicas, added 2026-10-29)
+Each format replicated ×16 (62,960 samples; Parquet 67 GB, Lance 93 GB, WebDataset 112 GB:
+all over 2 × 31.3 GB), as PLAN.md reality check #1 asks. Sources:
+`baseline-cold-20261029-194224.jsonl`, `fetch_vs_prep-cold-20261029-195334.jsonl`; reports
+`docs/results/m2_*-x16-rtx5090.md`.
+
+| Reader | samples/s ×1 → ×16 | read amp ×1 → ×16 | fetch-only ×16 |
+|---|---|---|---|
+| parquet_map | 27 → **10** | 0.8× → **84×** | 19 |
+| parquet_stream | 57 → 56 | 0.8× → 1.1× | 156 (step ceiling) |
+| wds | 56 → 56 | 1.7× → 1.5× | 156 (step ceiling) |
+| lance | 52 → 57 | 1.2× → 1.0× | 156 (step ceiling) |
+
+- **The ×1 parquet_map number was the page cache.** Once the data can't stay in memory, its
+  read amplification returns to 84×, right at the ~80× "one row group per sample" ceiling
+  predicted in section 1, and the 3060's 65× sat below it only because its small VM still
+  cached a little. It reads 66 GB to deliver 800 samples (~0.8 GB of data); GPU idle 89%.
+- **The streaming readers don't care about dataset size**: within run-to-run noise of ×1.
+  They read each sample once, so whether the file fits in RAM doesn't matter to them.
+- **parquet_map is decompress-bound even fetch-only**: 19 samples/s while the disk ran at
+  1.3–1.7 GB/s, far under the NVMe's ~8 GB/s. Every sample decompresses an ~85 MB zstd row
+  group, so the fix is smaller row groups or a format with per-row random access (Lance),
+  not faster storage.
+- **parquet_map peak PSS is ~27 GB** (vs ~5 GB for the others). Not investigated; probably
+  Arrow's buffers for whole decoded row groups across 4 workers plus prefetch.
+- **Quotable (this machine):** "At a 50 ms step with 6 full-res cameras, random-access
+  Parquet starved the GPU 89% of the time with 84× read amplification; streaming Parquet,
+  WebDataset and Lance all reached ~56 samples/s (≈50% idle), limited by JPEG decode, not
+  storage: with decode off they hit the step's ceiling (1% idle)."

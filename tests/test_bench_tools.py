@@ -82,3 +82,12 @@ def test_report_name_carries_the_machine(tmp_path, monkeypatch):
            "data_wait_fraction": 0.5, "env": {"gpu": "NVIDIA GeForce RTX 5090 Laptop GPU"}}
     path = _write(tmp_path, "baseline-cold-20261029-190527.jsonl", [run])
     assert report.main([str(path)]).name == "m2_baseline-cold-rtx5090.md"
+
+
+def test_report_name_carries_the_replica_scale(tmp_path, monkeypatch):
+    monkeypatch.setattr(report, "OUT", tmp_path / "out")
+    run = {"config": {"reader": "wds", "cache": "cold", "variant": "wds-x16"},
+           "samples_per_s": 55.0, "data_wait_fraction": 0.5,
+           "env": {"gpu": "NVIDIA GeForce RTX 5090 Laptop GPU"}}
+    path = _write(tmp_path, "baseline-cold-20261029-190527.jsonl", [run])
+    assert report.main([str(path)]).name == "m2_baseline-cold-x16-rtx5090.md"

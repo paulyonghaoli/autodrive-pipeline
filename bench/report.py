@@ -4,7 +4,7 @@
 
 Groups runs by reader + the config fields that vary within the files, reports the median
 over repeats (with min–max when there are several), and writes
-docs/results/m2_<suite>-<cache>[-<gpu>].md: one file per machine, so a rerun on new hardware
+docs/results/m2_<suite>-<cache>[-x<replicas>][-<gpu>].md: one file per machine, so a rerun on new hardware
 never overwrites the old machine's numbers.
 Environment (VM memory, /dev/shm, commit) is printed in the header, so a number is never
 separated from the machine it came from.
@@ -94,6 +94,10 @@ def main(argv=None) -> Path:
     fits = {r.get("fits_in_page_cache") for r in runs if "fits_in_page_cache" in r}
     # <suite>-<cache>-<date>-<time>.jsonl -> <suite>-<caches>
     name = paths[0].stem.split("-")[0] + "-" + "-".join(sorted(c for c in cache if c))
+    # Replicated datasets (variant "...-x16") are a different measurement: name them apart
+    if len(scales := {m.group(0) for r in runs
+                      if (m := re.search(r"-x\d+$", r["config"].get("variant") or ""))}) == 1:
+        name += scales.pop()
     if slug := machine_slug(env.get("gpu")):
         name += f"-{slug}"
     md = "\n".join([

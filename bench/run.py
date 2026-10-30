@@ -38,7 +38,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from bench.suites import SUITES
+from bench.suites import DEFAULT_VARIANT, SUITES
 
 load_dotenv()
 RESULTS = Path(__file__).parent / "results"
@@ -136,12 +136,17 @@ def main(argv=None) -> Path:
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--cache", choices=["warm", "cold"], default="cold")
     ap.add_argument("--timeout", type=int, default=900, help="seconds per run")
+    ap.add_argument("--replicas", type=int, default=1,
+                    help="read the -x<N> variants written by `formats.write --replicas N`")
     a = ap.parse_args(argv)
     load_dotenv()
 
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"{a.suite}-{a.cache}-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
     configs = [{**c, "cache": a.cache} for c in SUITES[a.suite]]
+    if a.replicas > 1:
+        configs = [{**c, "variant": (c.get("variant") or DEFAULT_VARIANT[c["reader"]])
+                    + f"-x{a.replicas}"} for c in configs]
     total = len(configs) * a.repeats
     for rep in range(a.repeats):
         warmed = None
@@ -154,7 +159,7 @@ def main(argv=None) -> Path:
             elif cfg["reader"] != warmed and a.suite != "smoke":  # smoke: plumbing only
                 # Untimed fetch-only pass right before this reader's configs, so "warm" means
                 # its files are in the page cache (if they fit: see fits_in_page_cache)
-                run_one({"reader": cfg["reader"], "num_workers": 4, "n_batches": 100_000,
+                run_one({"reader": cfg["reader"], "variant": cfg.get("variant"), "num_workers": 4, "n_batches": 100_000,
                          "step_ms": 0, "warmup_batches": 0, "shuffle": False,
                          "decode": False}, a.timeout)
                 warmed = cfg["reader"]
