@@ -40,6 +40,51 @@ SCHEMA = pa.schema(
 )
 
 
+def s3_settings() -> dict:
+    """The local S3 store (SeaweedFS, docker-compose.yml). Test-only credentials."""
+    return {"endpoint": os.environ.get("S3_ENDPOINT_URL", "http://localhost:8333"),
+            "bucket": os.environ.get("S3_BUCKET", "autodrive"),
+            "key": os.environ.get("S3_ACCESS_KEY", "autodrive"),
+            "secret": os.environ.get("S3_SECRET_KEY", "autodrive-local-dev")}
+
+
+_S3 = {}
+
+
+def s3_fs():
+    """pyarrow's native S3 filesystem, one per process: the AWS SDK isn't fork-safe, so
+    S3 runs use forkserver workers (bench.harness) and each opens its own."""
+    if _S3.get("pid") != os.getpid():
+        from urllib.parse import urlparse
+
+        from pyarrow import fs
+        s, u = s3_settings(), urlparse(s3_settings()["endpoint"])
+        _S3.update(pid=os.getpid(), fs=fs.S3FileSystem(
+            endpoint_override=u.netloc, scheme=u.scheme, access_key=s["key"],
+            secret_key=s["secret"], region="us-east-1"))
+    return _S3["fs"]
+
+
+def is_s3(root) -> bool:
+    return str(root).startswith("s3://")
+
+
+def list_files(root, pattern: str) -> list[str]:
+    """Sorted paths under root matching a glob pattern, on local disk or s3://bucket/prefix."""
+    if not is_s3(root):
+        return sorted(str(p) for p in Path(root).glob(pattern))
+    from fnmatch import fnmatch
+
+    from pyarrow import fs
+    infos = s3_fs().get_file_info(fs.FileSelector(str(root)[5:], recursive=False))
+    return sorted(f"s3://{i.path}" for i in infos if fnmatch(i.base_name, pattern))
+
+
+def open_file(path: str):
+    """A seekable binary file for a local path or s3:// URL."""
+    return s3_fs().open_input_file(path[5:]) if is_s3(path) else open(path, "rb")
+
+
 def latest_version_dir() -> Path:
     return (Path(os.environ["DATA_OUT"]) / "samples" / "latest").resolve()
 

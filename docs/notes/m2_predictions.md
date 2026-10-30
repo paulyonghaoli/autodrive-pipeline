@@ -368,3 +368,34 @@ so a side CUDA stream alone doesn't overlap anything (decode then step: 86 ms). 
 - **Caveat:** the simulated step is a spin kernel that leaves most of the GPU free, so decode
   runs beside it at full speed. A real model would compete with nvJPEG for SMs and memory
   bandwidth, so the overlap would be less perfect. That would need a real model step to measure.
+
+### Local disk vs local S3 (section 7, added 2026-10-30)
+`bench.run storage` (new), at **×1** (×16 is 270 GB; it doesn't fit in SeaweedFS beside the
+local copies). The three streaming readers, each from local disk and from the local S3 store
+(SeaweedFS in Docker on the same NVMe, `formats.upload`): fetch only at the 50 ms step,
+fetch only at step 0 (the storage path's own ceiling), and overlapped nvJPEG. Cold, 3
+repeats. Source: `storage-cold-20261030-181951.jsonl`; report `docs/results/m2_storage-cold-rtx5090.md`.
+S3 reads: pyarrow's S3 client for Parquet (ranged GETs per column chunk) and WebDataset
+(one buffered stream per shard), Lance's own object-store reader.
+
+| Reader | fetch only, step 0: local → S3 | full pipeline (nvJPEG overlapped, 50 ms): local → S3 | first batch: local → S3 |
+|---|---|---|---|
+| parquet_stream | 781 → 738 (**−6%**) | 145 → 142 | 0.5 → 2.0 s |
+| wds | 673 → 467 (**−31%**) | 150 → 150 | 0.6 → 2.4 s |
+| lance | 823 → 308 (**−63%**) | 152 → 142 (−7%) | 1.6 → 1.7 s |
+
+- **At a 50 ms step, storage doesn't matter yet**: fetch-only runs all sit at the step's
+  ceiling (156) on both stores, and only Lance's full pipeline loses anything (−7%). The S3
+  cost only shows where the loader is pushed to its own limit (step 0).
+- **Lance degrades most: hit.** Many small random range GETs, each paying request overhead.
+- **WebDataset degrades least: missed.** Streaming Parquet lost 6%, WebDataset 31%. One
+  buffered 16 MB-at-a-time stream per shard per worker has no read-ahead overlap, while
+  pyarrow fetches a row group's column chunks with concurrent ranged GETs. Larger buffers or
+  a prefetching reader would likely close it (not tried).
+- **First batch pays ~1.5 s on S3** for Parquet and WebDataset (client set-up, forkserver
+  workers, metadata reads).
+- **First fix found on the way:** unbuffered, pyarrow's S3 stream turned every small tar read
+  into its own ranged GET: WebDataset fell to 7 samples/s with a 37 s first batch.
+- **Caveat:** "S3" here is localhost: no network round trip, no bandwidth limit. Real S3 adds
+  10–100 ms per request, which would hurt Lance's random GETs far more than the streaming
+  readers' large ones. Treat these as a lower bound on the S3 penalty.

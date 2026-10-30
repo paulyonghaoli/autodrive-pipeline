@@ -30,7 +30,7 @@ METRICS = [("samples_per_s", "samples/s", "{:.0f}"),
            ("startup_disk_read_gb", "start-up read GB", "{:.2f}"),
            ("disk_mb_per_s", "disk MB/s", "{:.0f}"),
            ("read_amplification", "read amp", "{:.1f}x")]
-IGNORE = {"cache", "seed", "n_batches", "warmup_batches", "variant", "storage"}
+IGNORE = {"cache", "seed", "n_batches", "warmup_batches", "variant"}
 
 
 def load(paths: list[Path]) -> list[dict]:

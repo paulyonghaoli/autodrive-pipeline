@@ -37,6 +37,7 @@ from formats.common import (
     encoded,
     fetch_only,
     latest_version_dir,
+    s3_settings,
 )
 
 IMAGE_BYTES = 900 * 1600 * 3  # one decoded nuScenes camera frame, uint8
@@ -67,7 +68,8 @@ class RunConfig:
     to_device: bool = True
     mp_context: str = "auto"  # fork | forkserver | spawn; auto = forkserver for lance
     cache: str = "warm"  # warm | cold: label only, bench.run drops caches for cold
-    storage: str = "local"
+    storage: str = "local"  # local | s3 (the local SeaweedFS store; `make s3-up`, then
+    # `python -m formats.upload <variant>...`)
     variant: str | None = None  # formats/<version>/<variant>; default per reader
     seed: int = 0
 
@@ -91,6 +93,8 @@ def build_loader(cfg: RunConfig) -> DataLoader:
     root = format_root(cfg)
     if not (root / "format_manifest.json").exists():
         raise FileNotFoundError(f"{root}: run `python -m formats.write ...` first")
+    if cfg.storage == "s3":  # same bytes, uploaded by formats.upload; the manifest stays local
+        root = f"s3://{s3_settings()['bucket']}/{root.parent.name}/{root.name}"
     cams = CAMERAS[:cfg.cameras]
     fn = {"pil": decode, "turbo": decode_turbo, "nvjpeg": encoded}[cfg.decoder] if cfg.decode else fetch_only
     map_style = cfg.reader in ("parquet_map", "lance")
@@ -104,8 +108,8 @@ def build_loader(cfg: RunConfig) -> DataLoader:
     }[cfg.reader]()
     kw = {}
     if cfg.num_workers > 0:
-        ctx = cfg.mp_context if cfg.mp_context != "auto" else (
-            "forkserver" if cfg.reader == "lance" else "fork")
+        ctx = cfg.mp_context if cfg.mp_context != "auto" else (  # the AWS SDK isn't fork-safe
+            "forkserver" if cfg.reader == "lance" or cfg.storage == "s3" else "fork")
         kw = {"prefetch_factor": cfg.prefetch_factor, "multiprocessing_context": ctx}
     return DataLoader(ds, batch_size=cfg.batch_size, num_workers=cfg.num_workers,
                       shuffle=cfg.shuffle if map_style else None,

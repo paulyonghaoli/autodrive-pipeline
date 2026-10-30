@@ -42,6 +42,13 @@ SUITES = {
                 for r in READERS[1:] for d in ["pil", "turbo", "nvjpeg"] for s in [50.0, 0.0]],
     # nvJPEG decode serial vs overlapped with the step (a decode thread on its own stream)
     "overlap": _grid("overlap_decode", [False, True], readers=READERS[1:], decoder="nvjpeg"),
+    # Local disk vs the local S3 store (x1: the x16 sets don't fit in it twice). Fetch only at
+    # the 50 ms step and at step 0 (storage's own ceiling), and the fastest full pipeline
+    # (nvJPEG, overlapped): where storage could actually show.
+    "storage": [{**BASE, "reader": r, "storage": st, **mode}
+                for r in READERS[1:] for st in ["local", "s3"]
+                for mode in [{"decode": False}, {"decode": False, "step_ms": 0.0},
+                             {"decoder": "nvjpeg", "overlap_decode": True}]],
     # Shuffle off = sequential reads: the ceiling each format can reach
     "shuffle": _grid("shuffle", [False, True]),
 }

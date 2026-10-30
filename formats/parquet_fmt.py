@@ -20,7 +20,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from torch.utils.data import Dataset, IterableDataset, get_worker_info
 
-from formats.common import CAMERAS, SCHEMA, cam_key, decode, record_batches
+from formats.common import CAMERAS, SCHEMA, cam_key, decode, list_files, open_file, record_batches
 
 
 def write(records, out_dir: Path, compression: str = "zstd", row_group_mb: int = 128,
@@ -57,16 +57,19 @@ class _Files:
     """Lazily opened per process: file handles must not cross a fork."""
 
     def __init__(self, root: Path):
-        self.paths = sorted(root.glob("*.parquet"))
-        self.groups = [(p, g, pq.ParquetFile(p).metadata.row_group(g).num_rows)
-                       for p in self.paths for g in range(pq.ParquetFile(p).num_row_groups)]
+        self.paths = list_files(root, "*.parquet")
+        metas = {p: pq.ParquetFile(open_file(p)).metadata for p in self.paths}
+        self.groups = [(p, g, metas[p].row_group(g).num_rows)
+                       for p in self.paths for g in range(metas[p].num_row_groups)]
         self._pid, self._open = None, {}
 
     def read_group(self, i: int, columns: list[str]) -> pa.Table:
         if self._pid != os.getpid():
             self._pid, self._open = os.getpid(), {}
         path, g, _ = self.groups[i]
-        f = self._open.setdefault(path, pq.ParquetFile(path))
+        if path not in self._open:
+            self._open[path] = pq.ParquetFile(open_file(path))
+        f = self._open[path]
         return f.read_row_group(g, columns=columns)
 
 

@@ -19,7 +19,16 @@ import lance
 import pyarrow as pa
 from torch.utils.data import Dataset
 
-from formats.common import CAMERAS, SCHEMA, cam_key, decode, record_batches
+from formats.common import CAMERAS, SCHEMA, cam_key, decode, is_s3, record_batches, s3_settings
+
+
+def open_dataset(root) -> lance.LanceDataset:
+    if not is_s3(root):
+        return lance.dataset(str(root))
+    s = s3_settings()
+    return lance.dataset(str(root), storage_options={
+        "endpoint": s["endpoint"], "access_key_id": s["key"], "secret_access_key": s["secret"],
+        "region": "us-east-1", "allow_http": "true"})
 
 
 def write(records, out_dir: Path, rows_per_file: int = 512, rows_per_group: int = 64) -> dict:
@@ -42,12 +51,12 @@ class LanceMap(Dataset):
     def __init__(self, root: Path, cameras: list[str] = CAMERAS, decode_fn=decode):
         self.root, self.cameras, self.decode_fn = root, cameras, decode_fn
         self.columns = ["lidar"] + [f"{cam_key(c)}_jpeg" for c in cameras]
-        self.n = lance.dataset(str(root)).count_rows()
+        self.n = open_dataset(root).count_rows()
         self._pid, self._ds = None, None
 
     def _dataset(self):
         if self._pid != os.getpid():  # open per process; don't share handles across fork
-            self._pid, self._ds = os.getpid(), lance.dataset(str(self.root))
+            self._pid, self._ds = os.getpid(), open_dataset(self.root)
         return self._ds
 
     def __len__(self):

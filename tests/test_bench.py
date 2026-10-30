@@ -69,3 +69,21 @@ def test_overlapped_gpu_decode_hides_most_of_it():
     serial, overlap = run(RunConfig(**kw)), run(RunConfig(**kw, overlap_decode=True))
     assert overlap["batches"] == serial["batches"] == 6
     assert overlap["gpu_decode_fraction"] < serial["gpu_decode_fraction"] / 2
+
+
+@pytest.mark.parametrize("reader", ["parquet_stream", "wds", "lance"])
+def test_s3_storage_reads_the_same_samples(reader):
+    from bench.harness import RunConfig, build_loader
+    from formats.common import list_files, s3_settings
+    try:
+        root = f"s3://{s3_settings()['bucket']}/{next(FORMATS.iterdir()).name}/wds"
+        uploaded = bool(list_files(root, "shard-*.tar"))
+    except OSError:
+        uploaded = False
+    if not uploaded:
+        pytest.skip("local S3 not running or formats not uploaded (formats.upload)")
+    kw = {"reader": reader, "num_workers": 0, "batch_size": 2, "cameras": 1, "shuffle": False}
+    local = next(iter(build_loader(RunConfig(**kw))))
+    s3 = next(iter(build_loader(RunConfig(**kw, storage="s3"))))
+    assert all((a == b).all() for a, b in zip(local[0], s3[0]))
+    assert (local[1] == s3[1]).all()
