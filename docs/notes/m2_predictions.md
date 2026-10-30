@@ -399,3 +399,15 @@ S3 reads: pyarrow's S3 client for Parquet (ranged GETs per column chunk) and Web
 - **Caveat:** "S3" here is localhost: no network round trip, no bandwidth limit. Real S3 adds
   10–100 ms per request, which would hurt Lance's random GETs far more than the streaming
   readers' large ones. Treat these as a lower bound on the S3 penalty.
+
+### Profile, and the step overrun solved (added 2026-10-30)
+`scripts/profile_loader.py` (py-spy over the harness and its workers); full tables in
+`docs/results/m2_profile-rtx5090.md`.
+- **PIL workers: 48% decoding, ~40% moving decoded pixels** (collate 16%, shared memory 16%,
+  numpy copies 7%), then the main process pins the same ~207 MB per batch again (29% of it).
+  That's why libjpeg-turbo, decoding ~2× faster, gained only ~27%, and why nvJPEG (workers
+  ship ~1 MB of encoded bytes per sample) gained the most.
+- **The step overrun, open since 2026-10-29, is the `pin_memory` thread**: 50.5 ms with
+  pinning off vs 60–66 ms with it on, sampler on or off. Pinning still pays (unpinned H2D
+  41–45 ms vs 13–22 ms per batch), but the overrun is a loader cost the harness booked as
+  GPU time. PIL runs' "GPU idle" is therefore an underestimate by ~10 ms per batch.
