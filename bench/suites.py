@@ -42,6 +42,9 @@ SUITES = {
                 for r in READERS[1:] for d in ["pil", "turbo", "nvjpeg"] for s in [50.0, 0.0]],
     # nvJPEG decode serial vs overlapped with the step (a decode thread on its own stream)
     "overlap": _grid("overlap_decode", [False, True], readers=READERS[1:], decoder="nvjpeg"),
+    # The fixed pipeline across step times (50 ms is in "overlap"): bench.plots' dashed lines
+    "fixed_step": _grid("step_ms", [0.0, 10.0, 200.0], readers=READERS[1:], decoder="nvjpeg",
+                        overlap_decode=True),
     # Local disk vs the local S3 store (x1: the x16 sets don't fit in it twice). Fetch only at
     # the 50 ms step and at step 0 (storage's own ceiling), and the fastest full pipeline
     # (nvJPEG, overlapped): where storage could actually show.

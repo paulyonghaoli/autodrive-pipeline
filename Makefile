@@ -1,4 +1,4 @@
-.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures ingest samples m1 bench mine
+.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures ingest samples m1 bench bench-plot mine
 
 # .env feeds make targets too (dbt reads DUCKDB_PATH from the environment)
 -include .env
@@ -62,8 +62,17 @@ m1: ingest samples ## everything in M1, end to end
 
 # Filled in by later milestones
 
-bench:
-	@echo "M2: not built yet"
+# Suites in bench/suites.py; cold cache needs the drop-caches sudo rule (docs/SETUP.md).
+# x16 needs `python -m formats.write --replicas 16`; the storage suite runs at x1 after s3-up
+# and `python -m formats.upload parquet-zstd wds lance`.
+SUITE ?= baseline
+REPLICAS ?= 16
+bench: ## M2: one suite, cold, 3 repeats, then its report (make bench SUITE=workers)
+	uv run python -m bench.run $(SUITE) --repeats 3 --cache cold --replicas $(REPLICAS)
+	uv run python -m bench.report $$(ls -t bench/results/$(SUITE)-cold-*.jsonl | head -1)
+
+bench-plot: ## M2: the GPU-utilization-vs-step chart
+	uv run python -m bench.plots
 
 mine:
 	@echo "M3: not built yet"

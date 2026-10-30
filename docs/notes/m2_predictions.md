@@ -411,3 +411,15 @@ S3 reads: pyarrow's S3 client for Parquet (ranged GETs per column chunk) and Web
   pinning off vs 60–66 ms with it on, sampler on or off. Pinning still pays (unpinned H2D
   41–45 ms vs 13–22 ms per batch), but the overrun is a loader cost the harness booked as
   GPU time. PIL runs' "GPU idle" is therefore an underestimate by ~10 ms per batch.
+
+### The fixed pipeline across step times, and the chart (added 2026-10-30)
+`bench.run fixed_step`: overlapped nvJPEG at steps 0, 10 and 200 ms (50 ms is in `overlap`).
+Source: `fixed_step-cold-20261030-184853.jsonl`; report `docs/results/m2_fixed_step-cold-x16-rtx5090.md`.
+- **The fixed loader's own ceiling is ~185 samples/s** (183–189 at steps 0 and 10), against
+  56 with PIL: below the ~285/s a 28 ms batch decode would allow, so the encoded-byte handoff
+  from workers (profile: pickle and shared memory) is the next limit.
+- At 200 ms every pipeline keeps the GPU busy (40 samples/s, 0% idle) except random-access
+  Parquet.
+- `bench.plots` draws the plan's one chart from `step`, `overlap` and `fixed_step`:
+  `docs/results/m2_gpu_util_vs_step.png`. The ranked fix list and the quotable line are in
+  `docs/results/m2_summary.md`. **M2 is done.**
