@@ -28,7 +28,16 @@ from dotenv import load_dotenv
 from torch.utils.data import DataLoader
 
 from bench.suites import DEFAULT_VARIANT
-from formats.common import CAMERAS, collate, decode, fetch_only, latest_version_dir
+from formats.common import (
+    CAMERAS,
+    collate,
+    collate_encoded,
+    decode,
+    decode_turbo,
+    encoded,
+    fetch_only,
+    latest_version_dir,
+)
 
 IMAGE_BYTES = 900 * 1600 * 3  # one decoded nuScenes camera frame, uint8
 POINTS_BYTES = 35_000 * 5 * 4  # ~one sweep, float32
@@ -47,6 +56,9 @@ class RunConfig:
     shuffle: bool = True
     shuffle_buffer: int = 256  # wds only
     decode: bool = True  # False = fetch only, no JPEG decode (fetch vs prep stalls)
+    # pil = PIL in the workers (the original); turbo = torchvision's libjpeg-turbo in the
+    # workers; nvjpeg = workers ship encoded JPEGs, the main process decodes on the GPU
+    decoder: str = "pil"
     pin_memory: bool = True
     to_device: bool = True
     mp_context: str = "auto"  # fork | forkserver | spawn; auto = forkserver for lance
@@ -57,7 +69,8 @@ class RunConfig:
 
 
 def batch_bytes(cfg: RunConfig) -> int:
-    per_sample = POINTS_BYTES + (cfg.cameras * IMAGE_BYTES if cfg.decode else 64)
+    images = cfg.cameras * (152_000 if cfg.decoder == "nvjpeg" else IMAGE_BYTES)
+    per_sample = POINTS_BYTES + (images if cfg.decode else 64)
     return cfg.batch_size * per_sample
 
 
@@ -75,7 +88,7 @@ def build_loader(cfg: RunConfig) -> DataLoader:
     if not (root / "format_manifest.json").exists():
         raise FileNotFoundError(f"{root}: run `python -m formats.write ...` first")
     cams = CAMERAS[:cfg.cameras]
-    fn = decode if cfg.decode else fetch_only
+    fn = {"pil": decode, "turbo": decode_turbo, "nvjpeg": encoded}[cfg.decoder] if cfg.decode else fetch_only
     map_style = cfg.reader in ("parquet_map", "lance")
     ds = {
         "parquet_map": lambda: ParquetMap(root, cams, decode_fn=fn),
@@ -91,7 +104,8 @@ def build_loader(cfg: RunConfig) -> DataLoader:
             "forkserver" if cfg.reader == "lance" else "fork")
         kw = {"prefetch_factor": cfg.prefetch_factor, "multiprocessing_context": ctx}
     return DataLoader(ds, batch_size=cfg.batch_size, num_workers=cfg.num_workers,
-                      shuffle=cfg.shuffle if map_style else None, collate_fn=collate,
+                      shuffle=cfg.shuffle if map_style else None,
+                      collate_fn=collate_encoded if cfg.decode and cfg.decoder == "nvjpeg" else collate,
                       pin_memory=cfg.pin_memory and torch.cuda.is_available(),
                       generator=torch.Generator().manual_seed(cfg.seed) if map_style else None,
                       **kw)
@@ -230,7 +244,12 @@ def run(cfg: RunConfig) -> dict:
     sampler.start()
     t_start = time.perf_counter()
     it = iter(build_loader(cfg))
-    waits, h2ds, steps = [], [], []
+    gpu_decode = cfg.decode and cfg.decoder == "nvjpeg"
+    if gpu_decode and not step.cuda:
+        raise RuntimeError("decoder=nvjpeg needs CUDA")
+    if gpu_decode:
+        from torchvision.io import decode_jpeg
+    waits, h2ds, decs, steps = [], [], [], []
     first_batch_s = None
     for i in range(cfg.warmup_batches + cfg.n_batches):
         t0 = time.perf_counter()
@@ -242,11 +261,16 @@ def run(cfg: RunConfig) -> dict:
         if first_batch_s is None:
             first_batch_s = t1 - t_start  # includes worker start-up and file opening
         if cfg.to_device and step.cuda:
-            images.to(device, non_blocking=True)
+            if not gpu_decode:
+                images.to(device, non_blocking=True)
             for p in points:
                 p.to(device, non_blocking=True)
             torch.cuda.synchronize()
         t2 = time.perf_counter()
+        if gpu_decode:  # GPU time the model doesn't get: counted apart from wait and step
+            torch.stack(decode_jpeg(images, device=device))
+            torch.cuda.synchronize()
+        t2d = time.perf_counter()
         step(cfg.step_ms)
         t3 = time.perf_counter()
         if i == cfg.warmup_batches - 1:
@@ -254,7 +278,8 @@ def run(cfg: RunConfig) -> dict:
         if i >= cfg.warmup_batches:
             waits.append(t1 - t0)
             h2ds.append(t2 - t1)
-            steps.append(t3 - t2)
+            decs.append(t2d - t2)
+            steps.append(t3 - t2d)
     t_end = time.perf_counter()  # end of the disk window: worker shutdown isn't measured
     sampler.sample()
     disk_read = sampler.disk_read  # before shutdown: the sampler thread keeps updating it
@@ -264,7 +289,7 @@ def run(cfg: RunConfig) -> dict:
         sampler.steady_at = t_start
     window_s = t_end - sampler.steady_at
 
-    waits_a, total = np.array(waits), sum(waits) + sum(h2ds) + sum(steps)
+    waits_a, total = np.array(waits), sum(waits) + sum(h2ds) + sum(decs) + sum(steps)
     n = len(waits)
     result.update({
         "batches": n,
@@ -272,6 +297,7 @@ def run(cfg: RunConfig) -> dict:
         "first_batch_s": first_batch_s,
         "data_wait_fraction": sum(waits) / total if total else None,
         "h2d_fraction": sum(h2ds) / total if total else None,
+        "gpu_decode_fraction": sum(decs) / total if total else None,
         "gpu_busy_fraction": sum(steps) / total if total else None,
         "step_ms_actual": float(np.mean(steps) * 1000) if n else None,  # should ≈ step_ms
         "h2d_ms_mean": float(np.mean(h2ds) * 1000) if n else None,

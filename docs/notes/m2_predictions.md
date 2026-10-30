@@ -313,3 +313,37 @@ only one with real global shuffle at no cost. Nothing in the loader's knobs (wor
 prefetch, start method) closes the gap; only less decode does (1 camera: 1% idle). The next
 experiment is the fix itself: GPU JPEG decode or pre-resized images, measured against this
 baseline.
+
+### The fix: decoding JPEGs differently (added 2026-10-30)
+`bench.run decoder` (new): the three streaming readers × `decoder` ∈ {pil, turbo, nvjpeg}
+× step {50, 0} ms, ×16, cold, 3 repeats. Source: `decoder-cold-20261030-172318.jsonl`; report
+`docs/results/m2_decoder-cold-x16-rtx5090.md`.
+- **pil**: PIL in the workers, as in every run above.
+- **turbo**: torchvision's libjpeg-turbo in the workers (CHW, no PIL object or RGB pass).
+- **nvjpeg**: workers ship the encoded JPEGs; the main process decodes them on the GPU
+  (`torchvision.io.decode_jpeg(device="cuda")`). That GPU time is its own fraction
+  (`gpu_decode_fraction`), not hidden in wait or step: it's time the model doesn't get.
+
+| Decoder | samples/s at 50 ms step | GPU idle | H2D | GPU decode | model's share of GPU time | samples/s at step 0 | CPU cores |
+|---|---|---|---|---|---|---|---|
+| pil | 55–56 | 42% | 17–19% | 0% | ~40% | 56 | 5.4–5.7 |
+| turbo | 70–72 | 25–27% | 15–18% | 0% | ~57% | 70–75 | 5.0–5.6 |
+| nvjpeg | **89–91** | **0–1%** | 1% | 41–42% | ~57% | **177–191** | **2.1–2.8** |
+
+(Ranges are the three readers' medians; the readers stay within a few % of each other.)
+"Model's share" = 1 − idle − H2D − GPU decode. It flatters pil and turbo: their simulated
+step overran (pil 57.5 ms, turbo 65.1 ms mean for 50, the old unexplained overrun) while nvjpeg's didn't (50.8 ms). It is largest when the workers are busy (5+ cores) and gone when they are nearly idle (nvjpeg, ~2 cores): a lead for that investigation, not yet tested.
+Compare samples/s, not that column.
+- **nvJPEG removes the data stall entirely at a 50 ms step** (GPU idle 42% → 1%) and lifts
+  throughput 1.6× with less than half the CPU. Step 0 shows the loader's own ceiling went
+  from 56 to ~185 samples/s: the workers now only read bytes and copy lidar.
+- **It isn't free:** 48 nvJPEG decodes take ~28 ms per batch, 42% of GPU time at a 50 ms
+  step. It's done serially before the step here; a real trainer would decode batch n+1 on a
+  side stream while step n runs, which should take most of that 42% back (not measured yet).
+- **H2D drops from ~18% to 1%:** encoded JPEGs are ~1 MB per sample, decoded ones ~26 MB.
+  Shipping decoded images to the GPU was a fifth of wall time, not modelled anywhere above.
+- **turbo is +27% while decoding ~2× faster per image** (3.4 vs 7.3 ms on this CPU), so
+  decode isn't all the workers do: moving ~26 MB per sample of decoded images through
+  /dev/shm and the H2D copy stay. Not profiled yet.
+- **The one-sentence bet, revised:** the format doesn't matter on this machine; where the
+  JPEG gets decoded does. GPU decode takes the loader from 40% to ~0% GPU idle.

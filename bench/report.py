@@ -21,6 +21,7 @@ OUT = Path(__file__).parents[1] / "docs" / "results"
 METRICS = [("samples_per_s", "samples/s", "{:.0f}"),
            ("data_wait_fraction", "GPU idle", "{:.0%}"),
            ("h2d_fraction", "H2D", "{:.0%}"),
+           ("gpu_decode_fraction", "GPU decode", "{:.0%}"),
            ("wait_ms_p95", "wait p95 ms", "{:.0f}"),
            ("first_batch_s", "first batch s", "{:.1f}"),
            ("cpu_cores_used", "CPU cores", "{:.1f}"),

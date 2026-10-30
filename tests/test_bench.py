@@ -20,7 +20,8 @@ def test_run_completes_and_fractions_add_up(reader):
     r = run(RunConfig(reader=reader, num_workers=0, n_batches=3, warmup_batches=1,
                       step_ms=5, cameras=1, shuffle=False))
     assert r["batches"] == 3
-    parts = r["data_wait_fraction"] + r["h2d_fraction"] + r["gpu_busy_fraction"]
+    parts = (r["data_wait_fraction"] + r["h2d_fraction"] + r["gpu_decode_fraction"]
+             + r["gpu_busy_fraction"])
     assert parts == pytest.approx(1.0, abs=1e-6)
     assert r["samples_per_s"] > 0 and r["env"]["dataset_version"]
     # the simulated step must take wall-clock step_ms, whatever the GPU clock does
@@ -41,3 +42,17 @@ def test_shm_guard_skips_oversized_prefetch():
     from bench.harness import RunConfig, run
     r = run(RunConfig(reader="wds", num_workers=64, prefetch_factor=64))
     assert "skipped" in r and "/dev/shm" in r["skipped"]
+
+
+@pytest.mark.parametrize("decoder", ["turbo", "nvjpeg"])
+def test_other_decoders_run(decoder):
+    import torch
+
+    from bench.harness import RunConfig, run
+    if decoder == "nvjpeg" and not torch.cuda.is_available():
+        pytest.skip("nvjpeg needs CUDA")
+    r = run(RunConfig(reader="wds", decoder=decoder, num_workers=0, n_batches=2,
+                      warmup_batches=1, step_ms=5, cameras=1, shuffle=False))
+    assert r["batches"] == 2
+    # only GPU decoding spends time between H2D and the step
+    assert (r["gpu_decode_fraction"] > 0.01) == (decoder == "nvjpeg")

@@ -36,6 +36,10 @@ SUITES = {
     # Worker start-up cost; Lance needs forkserver/spawn, so what does that cost the others?
     "mp_context": _grid("mp_context", ["fork", "forkserver", "spawn"],
                         readers=["parquet_stream", "wds"]),
+    # The fix for decode-bound loading: PIL vs libjpeg-turbo in the workers vs nvJPEG on the
+    # GPU, at the baseline step and at step 0 (how fast can the loader alone go?)
+    "decoder": [{**BASE, "reader": r, "decoder": d, "step_ms": s}
+                for r in READERS[1:] for d in ["pil", "turbo", "nvjpeg"] for s in [50.0, 0.0]],
     # Shuffle off = sequential reads: the ceiling each format can reach
     "shuffle": _grid("shuffle", [False, True]),
 }

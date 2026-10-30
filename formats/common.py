@@ -93,10 +93,34 @@ def record_batches(records: Iterator[dict], rows_per_batch: int) -> Iterator[pa.
 def decode(lidar: bytes, jpegs: list[bytes]) -> tuple[torch.Tensor, torch.Tensor]:
     """The loader-side work every format shares: bytes → tensors.
     Points (N, 5) float32; images (n_cams, H, W, 3) uint8."""
-    points = torch.from_numpy(np.frombuffer(lidar, dtype=np.float32).reshape(-1, LIDAR_COLUMNS).copy())
     images = torch.from_numpy(np.stack([
         np.array(Image.open(BytesIO(b)).convert("RGB")) for b in jpegs]))
-    return points, images
+    return _points(lidar), images
+
+
+def _points(lidar: bytes) -> torch.Tensor:
+    return torch.from_numpy(np.frombuffer(lidar, dtype=np.float32).reshape(-1, LIDAR_COLUMNS).copy())
+
+
+def decode_turbo(lidar: bytes, jpegs: list[bytes]) -> tuple[torch.Tensor, torch.Tensor]:
+    """`decode` with torchvision's libjpeg-turbo instead of PIL: no PIL image object, no
+    RGB convert pass, no extra numpy copy. Images (n_cams, 3, H, W) uint8 (CHW, as a model
+    takes them; `decode` is HWC)."""
+    from torchvision.io import decode_jpeg
+    return _points(lidar), torch.stack([
+        decode_jpeg(torch.from_numpy(np.frombuffer(b, dtype=np.uint8).copy())) for b in jpegs])
+
+
+def encoded(lidar: bytes, jpegs: list[bytes]) -> tuple[torch.Tensor, list[torch.Tensor]]:
+    """Points decoded, JPEGs left encoded (uint8 tensors) for nvJPEG on the GPU, which the
+    harness runs in the main process. The workers' only work is the lidar copy."""
+    return _points(lidar), [torch.from_numpy(np.frombuffer(b, dtype=np.uint8).copy()) for b in jpegs]
+
+
+def collate_encoded(batch):
+    """Like `collate`, but images stay a flat list of encoded JPEGs (batch × cameras)."""
+    points, jpegs = zip(*batch)
+    return list(points), [j for sample in jpegs for j in sample]
 
 
 def fetch_only(lidar: bytes, jpegs: list[bytes]) -> tuple[torch.Tensor, torch.Tensor]:
