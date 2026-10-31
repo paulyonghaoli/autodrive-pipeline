@@ -139,3 +139,16 @@ def test_index_boxes_round_trip_to_the_ground_truth():
         for m in ("trans_err", "orient_err", "scale_err"):
             err = res["class_tp_errors"][f"{c}/{m}"]
             assert np.isnan(err) or err < 1e-3, (c, m, err)
+
+
+def test_selection_never_touches_val_and_respects_the_pool():
+    from detect.select import pool, random_scenes
+    from detect.splits import scenes
+
+    first = random_scenes(pool("train", []), 75, seed=0)
+    second = random_scenes(pool("train", first), 75, seed=1)
+    assert len(set(first)) == 75 and not set(first) & set(second)
+    assert not (set(first) | set(second)) & set(scenes("val"))
+    assert random_scenes(pool("train", []), 75, seed=0) == first  # reproducible
+    with pytest.raises(ValueError):
+        pool("train", scenes("val")[:1])
