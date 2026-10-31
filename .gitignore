@@ -9,6 +9,8 @@ __pycache__/
 
 # Env
 .env
+.env.*
+!.env.example
 
 # Data never goes in the repo (nuScenes is CC BY-NC-SA; also it's big)
 data/

@@ -58,6 +58,8 @@ def run() -> dlt.common.pipeline.LoadInfo:
     db.parent.mkdir(parents=True, exist_ok=True)
     pipeline = dlt.pipeline(
         pipeline_name="nuscenes_metadata",
+        # Pipeline state per database file: mini and trainval loads must never share it
+        pipelines_dir=str(db.parent / ".dlt" / db.stem),
         destination=dlt.destinations.duckdb(str(db)),
         dataset_name="raw",
     )

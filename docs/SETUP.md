@@ -57,7 +57,15 @@ In an editor, open `\\wsl.localhost\Ubuntu-24.04\home\<you>\projects\autodrive-p
    scripts/extract_trainval.sh /mnt/c/Users/<you>/Downloads ~/data/nuscenes-trainval
    ```
    It extracts each blob as soon as its download is complete (safe to re-run; finished blobs are skipped) and checks file counts against `sample_data.json` at the end.
-3. Point a run at trainval with `NUSCENES_ROOT=~/data/nuscenes-trainval NUSCENES_VERSION=v1.0-trainval` (and its own `DUCKDB_PATH`), or set them in `.env`. Mini remains the default for tests.
+3. Switch datasets through `.env`, not the shell: the Dagster CLI loads `./.env` and its values beat exported variables (a run "on trainval" silently re-ingested mini that way). Keep one file per dataset and point `.env` at the one you want:
+   ```bash
+   cp .env .env.mini
+   sed -e 's|^NUSCENES_ROOT=.*|NUSCENES_ROOT=/home/<you>/data/nuscenes-trainval|' \
+       -e 's|^NUSCENES_VERSION=.*|NUSCENES_VERSION=v1.0-trainval|' \
+       -e 's|^DUCKDB_PATH=.*|DUCKDB_PATH=/home/<you>/data/autodrive-out/trainval.duckdb|' .env.mini > .env.trainval
+   ln -sf .env.trainval .env    # back to mini: ln -sf .env.mini .env
+   ```
+   Each dataset gets its own DuckDB file and dlt state; the detection index lands in `$DATA_OUT/detection/<duckdb file name>/`. Tests expect mini.
 4. Disk: the blobs stay on C: (delete them once extraction is verified, if you need the space); the extracted subset and the detection set go on the WSL disk. Check `df -h ~` first.
 
 ## 7. Configure and install

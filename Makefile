@@ -81,8 +81,7 @@ mine:
 	@echo "M4: not built yet"
 
 detect-index: ## M5: keyframe index (sweeps, transforms, ego-frame boxes) from $DUCKDB_PATH
-	uv run dbt build --quiet --select int_keyframe_boxes $(DBT_DIRS)
-	uv run python -m detect.index
+	$(MATERIALIZE) --select 'key:"intermediate/int_keyframe_boxes" or key:detection_index'
 
 detect-overfit: detect-index ## M5 done-check: one scene, no augmentation; should reach ~0.99 AP on cars
 	uv run python -m detect.train --train scene-0061 --val scene-0061 --no-augment --steps 600 \

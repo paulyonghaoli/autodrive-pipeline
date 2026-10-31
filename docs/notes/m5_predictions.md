@@ -1,0 +1,48 @@
+# M3 / M5 predictions (written 2026-10-30, before any trainval run)
+
+Written before measuring, as in [m2_predictions.md](m2_predictions.md), so the results can
+be scored against them, misses included. Each prediction gets a scorecard entry when its
+run lands.
+
+## M3: full nuScenes ingest
+
+1. **dlt load of the trainval JSON** (sample_data.json is 1.35 GB, 2.6M rows): works with
+   the mini code as-is, but slowly. Prediction: 10–25 min, peak memory 6–10 GB, because
+   `json.loads` materializes the whole file and dlt normalizes row by row in Python. The
+   M1 note already flagged a streaming parser as the fix; expect to need it only if memory
+   is the problem, not time.
+2. **dbt at 85× the rows:** all 67+ tests still pass. Staging models are views; the
+   intermediate tables take seconds in DuckDB.
+3. **Camera trigger offsets across 850 logs, both cities:** the six offsets hold to within
+   ~1 ms of mini's values on the same vehicle setup; p95 residual stays under 3 ms. Risk: a
+   few logs with a different offset (firmware or timing changes); if so, per-log offsets.
+4. **Extraction:** lidar files ≈ 230 GB, keyframe cameras ≈ 37 GB, every expected file
+   present.
+
+## M5: the detector
+
+5. **Throughput:** the mini overfit ran at ~64 samples/s with 6 workers, 28% data wait
+   (reading 10 lidar files per sample). On trainval with a cold page cache and 12 workers:
+   45–70 samples/s, data wait 15–35%. So one epoch over the 700 train scenes (~28k
+   keyframes) takes 7–11 minutes, and a 20-epoch baseline 2.5–4 hours.
+6. **Baseline accuracy (700 scenes, 20 epochs, no copy-paste augmentation):** mAP 0.35–0.45,
+   NDS 0.45–0.55 on nuScenes val. Published CenterPoint-pillar models with copy-paste and
+   longer schedules sit near 0.50 / 0.60; PointPillars near 0.30 / 0.45. Car AP 0.75–0.82,
+   pedestrian 0.60–0.75, bicycle and construction vehicle lowest (< 0.15).
+7. **Pedestrians lose to the 0.8 m output cell:** on the mini overfit, pedestrians reached
+   only 0.74 AP while cars reached 0.99. Prediction: in crowded val scenes, pedestrian
+   recall at 0.5 m is visibly worse than at 2 m, more than for cars.
+8. **Night:** pedestrian AP at night is lower than by day, but lidar doesn't need light, so
+   the gap is small (< 10 AP) — far smaller than a camera model's would be. If the gap is
+   large, suspect the slice's composition (fewer, farther pedestrians) before the sensor.
+
+## M5: the data-engine experiment (150-scene budget)
+
+9. **Random selection is a strong baseline.** Mined selection beats it on the slice it
+   targets by 3–10 AP, with a scene-bootstrap CI that may well include zero for small
+   slices (rain, night have ~10–30 val scenes each).
+10. **Overall mAP moves little:** within ±2 points across strategies at equal budget.
+11. **Model-driven (uncertainty) selection** lands between random and mined on the target
+    slice, and wins on rare classes nobody wrote a query for.
+12. **What would mean mining didn't help:** mined and random within each other's CIs on
+    the targeted slice in both seeds. That result gets reported as it is.
