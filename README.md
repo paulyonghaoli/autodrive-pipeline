@@ -60,7 +60,7 @@ nuScenes-mini sweeps replicated ×16 (62,960 samples, 67–112 GB per format, 2�
 - **Adding workers is the expensive non-fix.** It buys decode capacity linearly in CPU and memory; moving decode to the GPU removes the work instead.
 - **A blocking decode call needs a thread, not just a stream.** nvJPEG on its own CUDA stream still blocked the host; a one-thread decode pipeline is what overlapped it with the step.
 - **The step overran in every PIL run** (60–66 ms for a 50 ms spin): the `pin_memory` thread re-copying 200 MB batches, found with py-spy across all processes.
-- Caveat, being closed in M2b: the model step is simulated. A real model shares the GPU with nvJPEG.
+- **With a real model (M2b):** a ResNet-18 BEVDet-style camera encoder trained on each batch: PIL 55 → overlapped nvJPEG 129 samples/s, GPU idle 43% → 1%, 88% of the model's own ceiling (sharing the GPU with decode costs ~9%). With ResNet-50 the model is the bottleneck and the loader stops mattering. [real_model](docs/results/m2_real_model-cold-x16-rtx5090.md)
 
 ## Reproduce
 ```bash

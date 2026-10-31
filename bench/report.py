@@ -75,6 +75,7 @@ def _step_warnings(runs: list[dict]) -> list[str]:
     """Flag runs whose simulated GPU step overran by >10%: their fractions are suspect
     (seen with very short runs, where worker start-up and CUDA warm-up dominate)."""
     bad = [r for r in runs if r.get("step_ms_actual") and r["config"]["step_ms"] > 0
+           and r["config"].get("model", "sim") == "sim"  # a real model's step is what it is
            and r["step_ms_actual"] > 1.1 * r["config"]["step_ms"]]
     return [(f"⚠️ {len(bad)} run(s) overran the simulated step by >10% "
              f"({', '.join(sorted({r['config']['reader'] for r in bad}))}): "

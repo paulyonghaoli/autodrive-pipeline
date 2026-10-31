@@ -51,8 +51,11 @@ step; at the loader's own limit it cost Lance 63%."
 
 ## Caveats
 
-- The model step is simulated (a GPU spin). A real model would compete with nvJPEG for the
-  GPU, so the overlap would be less perfect than here.
+- The model step is simulated (a GPU spin). **M2b measured it with a real model**
+  ([real_model](m2_real_model-cold-x16-rtx5090.md)): with a ResNet-18 BEVDet-style camera
+  encoder (54 ms per step, like the 50 ms spin), overlapped nvJPEG takes 55 → 129 samples/s
+  (2.3×) and GPU idle 43% → 1%, at 88% of the model's own ceiling; sharing the GPU stretches
+  its step by ~9%. With ResNet-50 (164 ms) the model is the bottleneck and even PIL keeps up.
 - One machine for everything above. The first laptop (8 GB VM, RTX 3060) ran only the baseline
   and fetch-vs-prep suites; they told the same story (decode-bound, formats tied, random-access
   Parquet far behind) at lower throughput: the `*-rtx3060.md` reports.
