@@ -13,7 +13,9 @@ Strategies:
   slices. Pool scenes are "unlabeled", so mining may use only what exists before labeling:
   camera images (CLIP) and log metadata. It must not use the pool's boxes or the
   description flags that define the evaluation slices; it gets text queries only.
-- uncertain: scenes where the round-0 model is least confident (added after round 0).
+- uncertain: scenes where the round-0 model is least sure: per keyframe, the mean binary
+  entropy of its 50 highest-scoring detections; per scene, the mean over keyframes. Uses
+  the round-0 model's predictions on the pool, not the pool's labels.
 
     uv run python -m detect.select mined --exclude seed0.txt --n 75 \
         --query "a rainy day, wet road, raindrops on the camera lens" --query "a cyclist"
@@ -92,15 +94,45 @@ def mined_scenes(candidates: list[str], n: int, queries: list[str], clip_path: P
     return sorted(chosen)
 
 
+def uncertain_scenes(candidates: list[str], n: int, run: str, workers: int = 12) -> list[str]:
+    import json
+    import os
+
+    import torch
+
+    from detect.data import DetectionDataset, available_scenes
+    from detect.model import PillarDetector
+    from detect.train import predict
+
+    run_dir = Path(os.environ["DATA_OUT"]) / "detect_runs" / run
+    cfg = json.loads((run_dir / "config.json").read_text())
+    on_disk = available_scenes(Path(cfg["index"]))
+    ds = DetectionDataset(Path(cfg["index"]), [c for c in candidates if c in on_disk],
+                          train=False, n_sweeps=cfg["sweeps"])
+    model = PillarDetector().cuda()
+    model.load_state_dict(torch.load(run_dir / "model.pt", map_location="cuda"))
+    dets = predict(model, ds, argparse.Namespace(batch_size=8, workers=workers))
+    per_scene: dict[str, list[float]] = {}
+    for row, d in zip(ds.rows, dets):
+        p = np.sort(d["scores"])[-50:].astype(np.float64).clip(1e-6, 1 - 1e-6)
+        h = float(np.mean(-(p * np.log(p) + (1 - p) * np.log(1 - p)))) if len(p) else 0.0
+        per_scene.setdefault(row["scene_name"], []).append(h)
+    ranked = sorted(per_scene, key=lambda sc: -np.mean(per_scene[sc]))
+    if len(ranked) < n:
+        raise ValueError(f"only {len(ranked)} pool scenes on disk; asked for {n}")
+    return sorted(ranked[:n])
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("strategy", choices=["seed", "random", "mined"])
+    ap.add_argument("strategy", choices=["seed", "random", "mined", "uncertain"])
     ap.add_argument("--pool", default="train")
     ap.add_argument("--exclude", help="file of scenes already selected")
     ap.add_argument("--n", type=int, required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--query", action="append", default=[], help="mined: a text query (repeat)")
     ap.add_argument("--db", default=None, help="mined: DuckDB whose CLIP embeddings to use")
+    ap.add_argument("--model", help="uncertain: the round-0 run directory name")
     args = ap.parse_args(argv)
     candidates = pool(args.pool, read_scenes(args.exclude))
     if args.strategy == "mined":
@@ -114,6 +146,13 @@ def main(argv=None) -> None:
             raise SystemExit("mined needs at least one --query")
         clip = out_path(args.db or os.environ["DUCKDB_PATH"])
         sys.stdout.write("\n".join(mined_scenes(candidates, args.n, args.query, clip)) + "\n")
+        return
+    if args.strategy == "uncertain":
+        from dotenv import load_dotenv
+        load_dotenv()
+        if not args.model:
+            raise SystemExit("uncertain needs --model <round-0 run>")
+        sys.stdout.write("\n".join(uncertain_scenes(candidates, args.n, args.model)) + "\n")
         return
     # seed and random are the same draw; the names say which round they're for. Different
     # offsets keep round 1's random draw independent of round 0's.
