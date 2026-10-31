@@ -18,3 +18,7 @@ models:
     intermediate:
       +materialized: table
       +schema: intermediate
+    # Marts = business meaning: derived flags and features people query (M4 onward).
+    marts:
+      +materialized: table
+      +schema: mart

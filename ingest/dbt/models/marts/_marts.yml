@@ -1,0 +1,25 @@
+version: 2
+
+models:
+  - name: dim_scene
+    description: Scenes with location, date and description-derived night / rain flags (M4).
+    data_tests:
+      - row_count_matches:
+          arguments: {compare_to: ref('stg_scene')}
+    columns:
+      - name: scene_token
+        data_tests: [unique, not_null]
+      - name: location
+        data_tests: [not_null]
+
+  - name: fct_keyframe_features
+    description: Structured features per keyframe (object counts by range, ego speed, scene flags) for M4 search and M5 slices.
+    data_tests:
+      - row_count_matches:
+          arguments: {compare_to: ref('stg_sample')}
+    columns:
+      - name: sample_token
+        data_tests: [unique, not_null]
+      - name: ego_speed_mps
+        description: Every keyframe has a LIDAR_TOP capture, so speed is never missing.
+        data_tests: [not_null]
