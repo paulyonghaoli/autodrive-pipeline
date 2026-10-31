@@ -57,20 +57,31 @@ class PillarEncoder(nn.Module):
 
 
 class Backbone(nn.Module):
-    """Three strided stages (1/2, 1/4, 1/8 of the BEV grid), each brought to 1/4 and
-    concatenated: PointPillars' / CenterPoint-pillar's RPN."""
+    """Three strided stages (1/2, 1/4, 1/8 of the BEV grid), each brought to the output
+    stride (1/4, or 1/2 for a finer head) and concatenated: PointPillars' /
+    CenterPoint-pillar's RPN."""
 
-    def __init__(self, cin: int = 64):
+    def __init__(self, cin: int = 64, out_stride: int = 4):
         super().__init__()
 
         def stage(ci, co, n):
             return nn.Sequential(conv_bn(ci, co, 2), *[conv_bn(co, co) for _ in range(n)])
 
+        def up(ci, f):
+            return nn.Sequential(nn.ConvTranspose2d(ci, 128, f, f, bias=False),
+                                 nn.BatchNorm2d(128, eps=1e-3, momentum=0.01), nn.ReLU(inplace=True))
+
         self.s1, self.s2, self.s3 = stage(cin, 64, 3), stage(64, 128, 5), stage(128, 256, 5)
-        self.u1 = conv_bn(64, 128, stride=2)                      # 1/2 -> 1/4
-        self.u2 = conv_bn(128, 128, k=1)                          # 1/4
-        self.u3 = nn.Sequential(nn.ConvTranspose2d(256, 128, 2, 2, bias=False),  # 1/8 -> 1/4
-                                nn.BatchNorm2d(128, eps=1e-3, momentum=0.01), nn.ReLU(inplace=True))
+        if out_stride == 4:
+            self.u1 = conv_bn(64, 128, stride=2)                  # 1/2 -> 1/4
+            self.u2 = conv_bn(128, 128, k=1)                      # 1/4
+            self.u3 = up(256, 2)                                  # 1/8 -> 1/4
+        elif out_stride == 2:  # 0.4 m cells: neighbouring pedestrians stop sharing a cell
+            self.u1 = conv_bn(64, 128, k=1)                       # 1/2
+            self.u2 = up(128, 2)                                  # 1/4 -> 1/2
+            self.u3 = up(256, 4)                                  # 1/8 -> 1/2
+        else:
+            raise ValueError(f"output stride {out_stride}: only 2 and 4 are built")
         self.out_channels = 384
 
     def forward(self, x):
@@ -109,7 +120,7 @@ class PillarDetector(nn.Module):
         super().__init__()
         self.grid = grid = grid or Grid()
         self.encoder = PillarEncoder(grid)
-        self.backbone = Backbone(self.encoder.channels)
+        self.backbone = Backbone(self.encoder.channels, grid.stride)
         self.head = CenterHead(self.backbone.out_channels)
 
     def forward(self, points: torch.Tensor, batch_size: int):

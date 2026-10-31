@@ -106,6 +106,8 @@ def main(argv=None) -> None:
     ap.add_argument("--no-augment", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--log-every", type=int, default=50)
+    ap.add_argument("--stride", type=int, default=4, choices=(2, 4),
+                    help="output stride: 4 = 0.8 m heatmap cells, 2 = 0.4 m")
     args = ap.parse_args(argv)
 
     torch.manual_seed(args.seed)
@@ -122,7 +124,7 @@ def main(argv=None) -> None:
                   "using those", flush=True)
         if not used:
             raise SystemExit(f"no {split} scenes on disk")
-    grid = Grid()
+    grid = Grid(stride=args.stride)
     train_ds = DetectionDataset(index, train_scenes, train=not args.no_augment,
                                 n_sweeps=args.sweeps, grid=grid, seed=args.seed)
     val_ds = DetectionDataset(index, val_scenes, train=False, n_sweeps=args.sweeps, grid=grid)

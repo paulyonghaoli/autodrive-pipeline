@@ -29,19 +29,33 @@ def _logits(t):
     return torch.logit(hm.clamp(1e-4, 1 - 1e-4))
 
 
-def test_targets_decode_back_to_the_boxes():
-    t = targets(BOXES, LABELS, GRID)
-    S = GRID.out_size
+@pytest.mark.parametrize("stride", [4, 2])
+def test_targets_decode_back_to_the_boxes(stride):
+    grid = Grid(stride=stride)
+    t = targets(BOXES, LABELS, grid)
+    S = grid.out_size
     reg = torch.zeros(1, 10, S * S)
     for k in range(int(t["mask"].sum())):
         reg[0, :, t["ind"][k]] = torch.from_numpy(t["reg"][k])
-    det = decode(_logits(t), reg.view(1, 10, S, S), GRID, threshold=0.5)[0]
+    det = decode(_logits(t), reg.view(1, 10, S, S), grid, threshold=0.5)[0]
     order = np.argsort(det["labels"])
     got, want = det["boxes"][order], BOXES[np.argsort(LABELS)]
     assert sorted(det["labels"]) == sorted(LABELS)
     np.testing.assert_allclose(got[:, :7], want[:, :7], atol=1e-4)
     known = np.isfinite(want[:, 7])
     np.testing.assert_allclose(got[known, 7:], want[known, 7:], atol=1e-4)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="the pillar encoder runs on the GPU")
+@pytest.mark.parametrize("stride", [4, 2])
+def test_model_outputs_at_its_grid_stride(stride):
+    from detect.model import PillarDetector
+    grid = Grid(stride=stride)
+    pts = torch.zeros(200, 6, device="cuda")
+    pts[:, 1:3] = torch.rand(200, 2, device="cuda") * 100 - 50
+    pts[100:, 0] = 1
+    hm, reg = PillarDetector(grid).cuda()(pts, 2)
+    assert hm.shape == (2, 10, grid.out_size, grid.out_size) and reg.shape[1:] == (10, *hm.shape[2:])
 
 
 def test_augmentation_keeps_points_inside_their_boxes():
@@ -111,6 +125,24 @@ def test_paired_difference_cancels_shared_scene_difficulty():
     assert res["diff"] > 0 and res["lo"] >= 0 and 0.2 < res["p_le_0"] < 0.45
     same = paired([a], [a], scene, ["AP/car"], n=50)["AP/car"]
     assert same["diff"] == same["lo"] == same["hi"] == 0.0
+
+
+def test_gallery_matching_and_box_corners():
+    from detect.gallery import corners, match_frame, nearest_same_class
+    gt = np.array([[10, 0, 0, 2, 4, 1.5, 0], [10, 5, 0, 2, 4, 1.5, 0], [20, 0, 0, 1, 1, 2, 0.]])
+    gt_l = np.array([0, 0, 8])
+    pr = np.array([[10.5, 0, 0, 2, 4, 1.5, 0], [10.2, 0.1, 0, 2, 4, 1.5, 0], [20, 0, 0, 1, 1, 2, 0]])
+    pr_l = np.array([0, 0, 0])  # the third is the wrong class
+    found, tp = match_frame(gt, gt_l, pr, pr_l, np.array([0.5, 0.9, 0.8]), score=0.3)
+    # Higher score claims the box first; the duplicate is a false positive
+    assert list(found) == [True, False, False] and list(tp) == [False, True, False]
+    found, _ = match_frame(gt, gt_l, pr, pr_l, np.array([0.5, 0.2, 0.8]), score=0.3)
+    assert list(found) == [True, False, False]  # the 0.2 prediction doesn't count
+    assert nearest_same_class(gt, gt_l)[0] == pytest.approx(5) and np.isinf(
+        nearest_same_class(gt, gt_l)[2])
+    c = corners(np.array([0, 0, 1, 2, 4, 2, np.pi / 2]))  # length 4 along y after the turn
+    assert np.ptp(c[:, 1]) == pytest.approx(4) and np.ptp(c[:, 0]) == pytest.approx(2)
+    assert c[:4, 2].max() == pytest.approx(0) and c[4:, 2].min() == pytest.approx(2)
 
 
 def test_filter_drops_cycles_in_racks_and_out_of_range():

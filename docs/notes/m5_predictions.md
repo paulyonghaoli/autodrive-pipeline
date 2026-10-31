@@ -89,3 +89,34 @@ seeds (0.120 / 0.107 vs 0.087 / 0.077) but the separate intervals overlap, and b
 construction vehicle stayed near 0 for every strategy. Overall mAP held within ±2 points.
 Uncertain wasn't between the two: it was lowest on motorcycle and best overall, from cones.
 Full write-up: [m5_budget_experiment.md](../results/m5_budget_experiment.md).
+
+## Failure gallery, written before looking (2026-10-31)
+
+On the 700-scene baseline, at a fixed score threshold, matching at 2 m:
+
+13. **Range and point count explain most misses.** Recall falls with distance for every
+    class, and boxes with ≤ 5 lidar+radar points are missed more often than not. Most of
+    the "rare class" problem is that bicycles and motorcycles are small and often far.
+14. **Crowds:** pedestrians standing within 1 m of another pedestrian are missed more
+    often than isolated ones, because two of them fall into one 0.8 m output cell and the
+    3 × 3 max-pool keeps one peak. (Prediction 7 already found localization fine, so this
+    is about merging, not placement.)
+15. **Night:** a night pedestrian miss looks like a day miss: far or few points. Lidar
+    doesn't care about light; any extra night gap is the slice's composition.
+
+Scored in [m5_failure_gallery.md](../results/m5_failure_gallery.md): 13 mostly right
+(pedestrians are the exception), 14 right and the main pedestrian failure (recall 0.37
+within 1 m of another pedestrian vs 0.78 beyond 2 m), 15 right in direction.
+
+## Stride 2 (0.4 m output cells), written before the run (2026-10-31)
+
+Same 700 scenes, 20 epochs, everything else unchanged; only the backbone's neck now
+upsamples to 1/2 instead of 1/4. Mini overfit check: pedestrian AP 0.93 vs 0.74 at stride 4.
+
+16. **Pedestrian AP 0.539 → 0.58–0.65.** Recall of pedestrians within 1 m of another
+    0.37 → ≥ 0.50 (at the same 0.3 score threshold).
+17. **Cars within ±2 AP;** maybe more duplicate detections at 0.4 m cells, which costs a
+    little precision. Traffic cones (small, dense) +3–6 AP. mAP +1–3.
+18. **Throughput 55–70 samples/s** (vs 80): the head and neck run on 4× the cells. Data
+    wait stays ~1%, so the run takes 2.3–2.8 h.
+
