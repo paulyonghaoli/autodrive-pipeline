@@ -144,6 +144,15 @@ def crop(points: np.ndarray, grid: Grid) -> np.ndarray:
     return points[keep]
 
 
+def available_scenes(index: Path, root: Path | None = None) -> set[str]:
+    """Scenes whose every lidar file (keyframes and sweeps) is on disk. Trainval arrives a
+    blob at a time (~85 scenes each), so training can start on what's extracted."""
+    root = root or Path(os.environ["NUSCENES_ROOT"])
+    rows = pq.read_table(index, columns=["scene_name", "lidar_paths"]).to_pylist()
+    missing = {r["scene_name"] for r in rows if not all((root / p).is_file() for p in r["lidar_paths"])}
+    return {r["scene_name"] for r in rows} - missing
+
+
 class DetectionDataset(Dataset):
     """Keyframes of the given scenes from the detection index (detect.index)."""
 

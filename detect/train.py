@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 from torch.utils.data import DataLoader
 
 from detect.boxes import CLASSES, BoxSet, default_attribute, filter_eval, ground_truth
-from detect.data import DetectionDataset, Grid, collate
+from detect.data import DetectionDataset, Grid, available_scenes, collate
 from detect.index import index_path
 from detect.loss import decode, total_loss
 from detect.metric import Evaluation
@@ -111,14 +111,25 @@ def main(argv=None) -> None:
     torch.manual_seed(args.seed)
     out = Path(os.environ["DATA_OUT"]) / "detect_runs" / (args.name or time.strftime("%Y%m%d-%H%M%S"))
     out.mkdir(parents=True, exist_ok=True)
-    train_scenes, val_scenes = resolve_scenes(args.train), resolve_scenes(args.val)
     index = index_path(args.db)
+    requested = {"train": resolve_scenes(args.train), "val": resolve_scenes(args.val)}
+    on_disk = available_scenes(index)
+    train_scenes = [x for x in requested["train"] if x in on_disk]
+    val_scenes = [x for x in requested["val"] if x in on_disk]
+    for split, used in (("train", train_scenes), ("val", val_scenes)):
+        if len(used) < len(requested[split]):
+            print(f"{split}: {len(used)} of {len(requested[split])} scenes have their lidar on disk; "
+                  "using those", flush=True)
+        if not used:
+            raise SystemExit(f"no {split} scenes on disk")
     grid = Grid()
     train_ds = DetectionDataset(index, train_scenes, train=not args.no_augment,
                                 n_sweeps=args.sweeps, grid=grid, seed=args.seed)
     val_ds = DetectionDataset(index, val_scenes, train=False, n_sweeps=args.sweeps, grid=grid)
     (out / "config.json").write_text(json.dumps(
         {**vars(args), "train_scenes": train_scenes, "val_scenes": val_scenes,
+         "requested_train_scenes": len(requested["train"]),
+         "requested_val_scenes": len(requested["val"]),
          "train_keyframes": len(train_ds), "val_keyframes": len(val_ds), "index": str(index)},
         indent=1))
 
