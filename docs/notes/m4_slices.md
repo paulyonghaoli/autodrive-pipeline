@@ -33,3 +33,28 @@ before seeing any result. Counted on full trainval from `mart.fct_keyframe_featu
   which isn't one of the strategies being compared.
 - **Rain is the natural first target for mining:** 164 rain scenes in trainval (27 in val),
   a flag M4's CLIP search can be scored against, and enough val boxes to measure.
+
+## After the baseline (2026-10-31): slice mAP must skip absent classes
+
+The devkit's mAP gives a class with no ground truth an AP of 0. Over the whole val set every
+class is present, but val's night scenes have no construction vehicles, buses or trailers,
+so the baseline's night mAP read **0.231** — against 0.384 overall — partly because three
+of ten classes scored 0 by definition. Averaging only the classes present in the slice
+("mAP_present", 7 classes at night) gives **0.330 [0.245, 0.415]**. A third of the apparent
+night gap was this artifact. Scene slices are reported with mAP_present from now on; the
+per-class slices were never affected.
+
+Baseline, 95% scene-bootstrap intervals (1,000 replicates), and the cut-off (±10 AP):
+
+| slice | val scenes | AP | half-width | claim allowed |
+|---|---|---|---|---|
+| all (mAP) | 150 | 0.384 [0.363, 0.409] | 2.3 | yes |
+| night (mAP over 7 classes present) | 15 | 0.330 [0.245, 0.415] | 8.5 | yes |
+| rain (mAP, all 10 present) | 27 | 0.413 [0.341, 0.456] | 5.8 | yes |
+| pedestrian-dense keyframes (pedestrian AP) | 20 | 0.430 [0.366, 0.510] | 7.2 | yes |
+| pedestrian, all | 150 | 0.539 [0.498, 0.586] | 4.4 | yes |
+| pedestrian, rain | 27 | 0.536 [0.413, 0.634] | 11.1 | **no** |
+| bicycle | 150 | 0.073 [0.030, 0.127] | 4.9 | yes |
+| motorcycle | 150 | 0.331 [0.238, 0.430] | 9.6 | yes (barely) |
+| construction vehicle | 150 | 0.083 [0.040, 0.136] | 4.8 | yes |
+| car | 150 | 0.796 [0.779, 0.810] | 1.6 | yes |

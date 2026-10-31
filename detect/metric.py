@@ -174,7 +174,11 @@ def scene_bootstrap(ev: Evaluation, sample_scene: np.ndarray, keys: list[str],
                     n: int = 1000, seed: int = 0, sample_mask: np.ndarray | None = None) -> dict:
     """95% percentile intervals for the given metrics (e.g. ["mAP", "AP/pedestrian"]) by
     resampling **scenes** with replacement: frames within a scene are correlated, so
-    resampling frames would overstate confidence. sample_mask restricts to a slice."""
+    resampling frames would overstate confidence. sample_mask restricts to a slice.
+
+    "mAP_present" is the mean AP over only the classes with ground truth in the slice: the
+    devkit's mAP scores an absent class 0, so a slice without (say) construction vehicles
+    would look worse for a reason that has nothing to do with the slice."""
     rng = np.random.default_rng(seed)
     scenes = np.unique(sample_scene if sample_mask is None else sample_scene[sample_mask])
     base = np.ones(len(sample_scene)) if sample_mask is None else sample_mask.astype(float)
@@ -183,7 +187,14 @@ def scene_bootstrap(ev: Evaluation, sample_scene: np.ndarray, keys: list[str],
         top, _, sub = key.partition("/")
         return res[top][sub] if sub else res[top]
 
+    present = [c for c in CLASSES
+               if (base[ev.matches[(c, DIST_THS[0])].gt_sample] > 0).any()]
+
+    def map_present(w):
+        return float(np.mean([ev.ap(c, w) for c in present])) if present else 0.0
+
     point = ev.score(base)
+    point["mAP_present"] = map_present(base)
     reps = {k: [] for k in keys}
     scene_ix = {s: np.flatnonzero(sample_scene == s) for s in scenes}
     for _ in range(n):
@@ -198,8 +209,12 @@ def scene_bootstrap(ev: Evaluation, sample_scene: np.ndarray, keys: list[str],
         if keys == ["mAP"]:
             reps["mAP"].append(float(np.mean([ev.ap(c, w * base) for c in CLASSES])))
             continue
+        if keys == ["mAP_present"]:
+            reps["mAP_present"].append(map_present(w * base))
+            continue
         res = ev.score(w * base)
         for k in keys:
             reps[k].append(pick(res, k))
     return {k: {"value": pick(point, k), "lo": float(np.percentile(reps[k], 2.5)),
-                "hi": float(np.percentile(reps[k], 97.5))} for k in keys}
+                "hi": float(np.percentile(reps[k], 97.5)),
+                **({"classes": present} if k == "mAP_present" else {})} for k in keys}

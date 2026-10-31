@@ -25,8 +25,8 @@ from detect.train import to_global
 # name -> (SQL over mart.fct_keyframe_features picking keyframes, metric key)
 SLICES = {
     "all": ("true", "mAP"),
-    "night": ("is_night", "mAP"),
-    "rain": ("is_rain", "mAP"),
+    "night (classes present)": ("is_night", "mAP_present"),
+    "rain (classes present)": ("is_rain", "mAP_present"),
     "pedestrian-dense (>= 10 within 20 m)": ("n_ped_20m >= 10", "AP/pedestrian"),
     "pedestrian, all": ("true", "AP/pedestrian"),
     "pedestrian, rain": ("is_rain", "AP/pedestrian"),
@@ -87,8 +87,9 @@ def markdown(results: list[dict]) -> str:
         cells = []
         for r in results:
             s = r["slices"].get(name)
+            n_cls = f" ({len(s['classes'])} classes)" if s and "classes" in s else ""
             cells.append("" if s is None else
-                         f"{s['value']:.3f} [{s['lo']:.3f}, {s['hi']:.3f}]")
+                         f"{s['value']:.3f} [{s['lo']:.3f}, {s['hi']:.3f}]{n_cls}")
         lines.append(f"| {name} ({s0['scenes']}) | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
