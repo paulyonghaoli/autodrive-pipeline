@@ -1,8 +1,8 @@
 # autodrive-pipeline
 
-A multi-sensor autonomous-driving data pipeline on nuScenes, with a PyTorch data-loader benchmark (Parquet / WebDataset / Lance, on local disk vs S3) and scenario mining (structured features + CLIP search, stratified training mixes).
+A multi-sensor autonomous-driving data pipeline on nuScenes, with a PyTorch data-loader benchmark (Parquet / WebDataset / Lance, on local disk vs S3), scenario mining (structured features + CLIP search), and a data-engine loop around a real 3D lidar detector: does a mined training set beat a random one at the same labeling budget?
 
-**Status:** M1 (ingest) done. M2 (data-loader benchmark) next.
+**Status:** M1 (ingest) and M2 (data-loader benchmark) done. In progress: M3 (full nuScenes trainval ingest) and the M5 detector; then M4 (scenario mining) and the M5 data-engine experiment. See the plan's *Order of work*.
 
 - Plan: [docs/PLAN.md](docs/PLAN.md)
 - Setup (WSL2): [docs/SETUP.md](docs/SETUP.md)
@@ -40,12 +40,38 @@ nuScenes JSON ──dlt──▶ DuckDB raw.* ──dbt──▶ staging / inter
 - **Sample the sweeps by hash, not every Nth.** Every 10th sweep aliases with the cameras' 5-sweep trigger cycle and picks the same phase every time.
 - **Dataset versions are content hashes,** of the source metadata, the code, the upstream sync contract and the config. The git SHA is provenance only, so a README commit doesn't mint a new dataset.
 
-### Reproduce
+## M2 results: what starves the GPU, and what fixes it
+
+nuScenes-mini sweeps replicated ×16 (62,960 samples, 67–112 GB per format, 2× VM memory), lidar + 6 full-resolution cameras per sample, batch 8, simulated 50 ms model step, cold cache, median of 3 runs. RTX 5090 Laptop, 32 GB WSL2 VM. Full write-up: [m2_summary.md](docs/results/m2_summary.md).
+
+![GPU utilization vs model step time](docs/results/m2_gpu_util_vs_step.png)
+
+| Result | Number | Source |
+|---|---|---|
+| Baseline: any streaming format (Parquet, WebDataset, Lance), 4 workers, PIL decode | 56 samples/s, GPU idle 42%; formats tied | [baseline](docs/results/m2_baseline-cold-x16-rtx5090.md) |
+| Random-access Parquet with global shuffle | 8–10 samples/s, GPU idle 89%, 84× read amplification | [shuffle](docs/results/m2_shuffle-cold-x16-rtx5090.md) |
+| **nvJPEG decode on the GPU, overlapped with the step** | **142–150 samples/s, GPU idle 1–3% (2.7×)**, on fewer CPU cores | [overlap](docs/results/m2_overlap-cold-x16-rtx5090.md) |
+| More workers / prefetch / start method | +10% at best (8 workers, +45% CPU); prefetch and start method: nothing | [workers](docs/results/m2_workers-cold-x16-rtx5090.md) |
+| Where PIL workers spend CPU (py-spy) | 48% decoding, ~40% moving decoded pixels | [profile](docs/results/m2_profile-rtx5090.md) |
+| Local S3 (SeaweedFS) vs local disk | 0% at the 50 ms step; at the loader's own limit −6% Parquet, −31% WebDataset, −63% Lance | [storage](docs/results/m2_storage-cold-rtx5090.md) |
+
+### What was learned
+- **The format didn't matter; decode did.** All three streaming formats tied at every setting, because the bottleneck was JPEG decode plus moving ~200 MB of decoded pixels per batch, not bytes on disk.
+- **Adding workers is the expensive non-fix.** It buys decode capacity linearly in CPU and memory; moving decode to the GPU removes the work instead.
+- **A blocking decode call needs a thread, not just a stream.** nvJPEG on its own CUDA stream still blocked the host; a one-thread decode pipeline is what overlapped it with the step.
+- **The step overran in every PIL run** (60–66 ms for a 50 ms spin): the `pin_memory` thread re-copying 200 MB batches, found with py-spy across all processes.
+- Caveat, being closed in M2b: the model step is simulated. A real model shares the GPU with nvJPEG.
+
+## Reproduce
 ```bash
 make setup s3-up check   # once; see docs/SETUP.md
 make m1                  # dlt → dbt → sync → projection QA → samples → manifest
 make devkit-fixtures     # reference projections for the golden tests
 make test
+
+# M2: write each format at x16 first, e.g. uv run python -m formats.write wds --replicas 16
+make bench SUITE=baseline   # one suite, cold cache, 3 repeats, then its report
+make bench-plot             # the chart above
 ```
 Timings on an RTX 3060 laptop under WSL2 (~7 GB VM): `make ingest` ≈ 80 s, most of it the dlt load. The first `make samples` takes ≈ 5 min, almost all file I/O on a cold cache; a re-run that reuses everything takes ≈ 30 s, mostly Dagster start-up.
 
@@ -56,10 +82,11 @@ Timings on an RTX 3060 laptop under WSL2 (~7 GB VM): `make ingest` ≈ 80 s, mos
 | `ingest/` | Dagster project: dlt load, dbt models (`ingest/dbt/`), sync, projection QA, samples |
 | `formats/` | Writers and readers per storage format (M2) |
 | `bench/` | Data-loader benchmark harness, configs, results (M2) |
-| `mining/` | Scenario features, embeddings, search, sampling (M3) |
+| `mining/` | Scenario features, embeddings, search, sampling (M4) |
+| `detect/` | Pillar detector, training, our nuScenes detection metric (M5) |
 | `scripts/` | Environment check, S3 init, devkit fixture generation |
 | `labs/` | Tutorial lab code (e.g. the naive DataLoader baseline) |
 | `docs/results/` | Generated reports, one per pipeline stage |
 
 ## Data
-Uses [nuScenes](https://www.nuscenes.org) (CC BY-NC-SA 4.0), which isn't included. Download it yourself and set `NUSCENES_ROOT` in `.env`. Derived data (samples, QA images, fixtures) is written to `DATA_OUT`, outside the repo.
+Uses [nuScenes](https://www.nuscenes.org) (CC BY-NC-SA 4.0): mini for M1–M2 and tests, full trainval from M3. Neither is included. Download it yourself and set `NUSCENES_ROOT` in `.env`. Derived data (samples, QA images, fixtures) is written to `DATA_OUT`, outside the repo.

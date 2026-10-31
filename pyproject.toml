@@ -36,7 +36,7 @@ bench = [
     "py-spy>=0.4",
     "matplotlib>=3.9",
 ]
-# M3: embeddings and search
+# M4: embeddings and search
 mining = [
     "open-clip-torch>=2.29",
 ]

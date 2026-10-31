@@ -75,4 +75,4 @@ bench-plot: ## M2: the GPU-utilization-vs-step chart
 	uv run python -m bench.plots
 
 mine:
-	@echo "M3: not built yet"
+	@echo "M4: not built yet"

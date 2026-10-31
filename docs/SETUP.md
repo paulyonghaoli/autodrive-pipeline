@@ -50,6 +50,16 @@ In an editor, open `\\wsl.localhost\Ubuntu-24.04\home\<you>\projects\autodrive-p
    ls ~/data/nuscenes   # maps  samples  sweeps  v1.0-mini
    ```
 
+## 6b. Full nuScenes trainval (from M3)
+1. On nuscenes.org, **Full dataset (v1.0) → Trainval**: download `v1.0-trainval_meta.tgz` and the 10 `v1.0-trainval{01..10}_blobs.tgz` (~300 GB in total; a browser downloads them to `C:\Users\<you>\Downloads`). You do this step yourself; it needs your account.
+2. Extract on the WSL filesystem, keeping mini where it is. Only `samples/` (keyframes, all sensors) and `sweeps/LIDAR_TOP` are used; skipping camera and radar sweeps saves most of the space:
+   ```bash
+   scripts/extract_trainval.sh /mnt/c/Users/<you>/Downloads ~/data/nuscenes-trainval
+   ```
+   It extracts each blob as soon as its download is complete (safe to re-run; finished blobs are skipped) and checks file counts against `sample_data.json` at the end.
+3. Point a run at trainval with `NUSCENES_ROOT=~/data/nuscenes-trainval NUSCENES_VERSION=v1.0-trainval` (and its own `DUCKDB_PATH`), or set them in `.env`. Mini remains the default for tests.
+4. Disk: the blobs stay on C: (delete them once extraction is verified, if you need the space); the extracted subset and the detection set go on the WSL disk. Check `df -h ~` first.
+
 ## 7. Configure and install
 ```bash
 cp .env.example .env      # set NUSCENES_ROOT and DATA_OUT to your /home paths
