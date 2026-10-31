@@ -1,4 +1,4 @@
-.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures ingest samples m1 bench bench-plot mine
+.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures devkit-detection-fixtures ingest samples m1 bench bench-plot mine detect-index detect-overfit
 
 # .env feeds make targets too (dbt reads DUCKDB_PATH from the environment)
 -include .env
@@ -39,6 +39,9 @@ devkit-notebook:  ## Jupyter with nuscenes-devkit, isolated from the project env
 devkit-fixtures:  ## reference projections from the devkit, for the golden test
 	$(DEVKIT) python scripts/make_devkit_fixtures.py
 
+devkit-detection-fixtures: ## devkit detection scores for the metric golden test, + detect/splits.json
+	$(DEVKIT) python scripts/make_detection_fixtures.py
+
 MATERIALIZE := uv run dagster asset materialize -m ingest.definitions
 
 # Every raw table and dbt model, not just the upstream closure of the M1 assets: that closure
@@ -76,3 +79,11 @@ bench-plot: ## M2: the GPU-utilization-vs-step chart
 
 mine:
 	@echo "M4: not built yet"
+
+detect-index: ## M5: keyframe index (sweeps, transforms, ego-frame boxes) from $DUCKDB_PATH
+	uv run dbt build --quiet --select int_keyframe_boxes $(DBT_DIRS)
+	uv run python -m detect.index
+
+detect-overfit: detect-index ## M5 done-check: one scene, no augmentation; should reach ~0.99 AP on cars
+	uv run python -m detect.train --train scene-0061 --val scene-0061 --no-augment --steps 600 \
+		--lr 2e-3 --log-every 100 --name overfit-0061

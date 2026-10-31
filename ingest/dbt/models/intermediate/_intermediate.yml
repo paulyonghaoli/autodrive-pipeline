@@ -14,3 +14,21 @@ models:
         data_tests: [not_null]
       - name: scene_token
         data_tests: [not_null]
+
+  - name: int_keyframe_boxes
+    description: >
+      Every 3D box annotation with its detection class, attribute, velocity and the keyframe's
+      LIDAR_TOP ego pose (global frame). Detection training and the nuScenes metric read this.
+    data_tests:
+      # Every annotation sits on a keyframe that has a LIDAR_TOP capture: none may be dropped.
+      - row_count_matches:
+          arguments: {compare_to: ref('stg_sample_annotation')}
+    columns:
+      - name: sample_annotation_token
+        data_tests: [unique, not_null]
+      - name: detection_name
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [barrier, bicycle, bus, car, construction_vehicle, motorcycle,
+                         pedestrian, traffic_cone, trailer, truck]

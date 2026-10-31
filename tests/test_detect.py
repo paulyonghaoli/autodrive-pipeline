@@ -1,0 +1,141 @@
+"""Detector pieces that can be wrong silently: targets vs decoding, augmentation geometry,
+the ego -> global conversion, and the metric's edge cases."""
+
+import os
+
+import numpy as np
+import pytest
+import torch
+from dotenv import load_dotenv
+
+from detect.boxes import BoxSet, filter_eval, in_boxes
+from detect.data import Grid, augment, targets
+from detect.loss import decode
+from detect.metric import Evaluation
+
+load_dotenv()
+GRID = Grid()
+BOXES = np.array([  # x y z w l h yaw vx vy
+    [10.3, -4.1, -0.8, 1.9, 4.6, 1.7, 0.4, 3.0, -1.0],
+    [-22.7, 15.2, -1.0, 0.7, 0.8, 1.8, -2.0, 0.5, 0.2],
+    [35.0, 30.0, 0.2, 2.9, 11.0, 3.5, 3.0, np.nan, np.nan],
+], dtype=np.float32)
+LABELS = np.array([0, 8, 3])
+
+
+def _logits(t):
+    """Heatmap logits that reproduce a target exactly (peaks where the target is 1)."""
+    hm = torch.from_numpy(t["heatmap"])[None]
+    return torch.logit(hm.clamp(1e-4, 1 - 1e-4))
+
+
+def test_targets_decode_back_to_the_boxes():
+    t = targets(BOXES, LABELS, GRID)
+    S = GRID.out_size
+    reg = torch.zeros(1, 10, S * S)
+    for k in range(int(t["mask"].sum())):
+        reg[0, :, t["ind"][k]] = torch.from_numpy(t["reg"][k])
+    det = decode(_logits(t), reg.view(1, 10, S, S), GRID, threshold=0.5)[0]
+    order = np.argsort(det["labels"])
+    got, want = det["boxes"][order], BOXES[np.argsort(LABELS)]
+    assert sorted(det["labels"]) == sorted(LABELS)
+    np.testing.assert_allclose(got[:, :7], want[:, :7], atol=1e-4)
+    known = np.isfinite(want[:, 7])
+    np.testing.assert_allclose(got[known, 7:], want[known, 7:], atol=1e-4)
+
+
+def test_augmentation_keeps_points_inside_their_boxes():
+    rng = np.random.default_rng(0)
+    pts = []
+    for b in BOXES:  # points sampled inside each box
+        u = rng.uniform(-0.45, 0.45, (200, 3)) * b[[4, 3, 5]]
+        c, s = np.cos(b[6]), np.sin(b[6])
+        xy = u[:, :2] @ np.array([[c, s], [-s, c]])
+        pts.append(np.column_stack([xy + b[:2], u[:, 2] + b[2], np.zeros((200, 2))]))
+    points = np.concatenate(pts).astype(np.float32)
+    for seed in range(20):
+        p2, b2 = augment(points, BOXES, np.random.default_rng(seed))
+        for i in range(len(BOXES)):
+            sl = slice(200 * i, 200 * (i + 1))
+            assert in_boxes(p2[sl, :3].astype(float), b2[i:i + 1, :7].astype(float)).all(), \
+                (seed, i)
+
+
+def test_augmentation_rotates_velocity_with_the_box():
+    for seed in range(10):
+        _, b2 = augment(np.zeros((1, 5), np.float32), BOXES[:1], np.random.default_rng(seed))
+        # Velocity keeps its angle relative to the heading (up to the mirror's sign flip)
+        rel0 = np.arctan2(BOXES[0, 8], BOXES[0, 7]) - BOXES[0, 6]
+        rel = np.arctan2(b2[0, 8], b2[0, 7]) - b2[0, 6]
+        d = np.angle(np.exp(1j * (rel - rel0))), np.angle(np.exp(1j * (rel + rel0)))
+        assert min(abs(d[0]), abs(d[1])) < 1e-5
+
+
+def _boxset(n_samples, rows):
+    rows = np.asarray(rows, dtype=float).reshape(-1, 4)  # sample, x, y, score
+    n = len(rows)
+    return BoxSet([f"s{i}" for i in range(n_samples)], rows[:, 0].astype(int),
+                  np.array(["car"] * n), np.column_stack([rows[:, 1:3], np.zeros(n)]),
+                  np.tile([2.0, 4.5, 1.6], (n, 1)), np.zeros(n), np.zeros((n, 2)),
+                  np.array(["vehicle.parked"] * n), rows[:, 3], np.full(n, 10),
+                  np.hypot(rows[:, 1], rows[:, 2]))
+
+
+def test_metric_perfect_and_empty_predictions():
+    gt = _boxset(3, [[0, 5, 5, 1], [1, -10, 3, 1], [2, 20, -7, 1]])
+    perfect = Evaluation(gt, gt).score()
+    assert perfect["AP"]["car"] == pytest.approx(1.0)
+    assert perfect["class_tp_errors"]["car/trans_err"] == pytest.approx(0.0)
+    none = Evaluation(gt, _boxset(3, [])).score()
+    assert none["AP"]["car"] == 0.0 and none["class_tp_errors"]["car/trans_err"] == 1.0
+
+
+def test_metric_slices_are_sample_weights():
+    gt = _boxset(2, [[0, 5, 5, 1], [1, -10, 3, 1]])
+    pred = _boxset(2, [[0, 5, 5, 0.9], [1, 30, 30, 0.8]])  # sample 1's prediction misses
+    ev = Evaluation(gt, pred)
+    assert ev.score([1, 0])["AP"]["car"] == pytest.approx(1.0)
+    assert ev.score([0, 1])["AP"]["car"] == 0.0
+    assert 0 < ev.score()["AP"]["car"] < 1
+
+
+def test_filter_drops_cycles_in_racks_and_out_of_range():
+    b = _boxset(1, [[0, 5, 5, 1], [0, 49, 0, 1], [0, 51, 0, 1]])
+    b.name = np.array(["bicycle", "car", "car"])
+    racks = {0: np.array([[5, 5, 0, 2, 2, 2, 0]], dtype=float)}
+    kept = filter_eval(b, racks, ground_truth=True)
+    assert list(kept.name) == ["car"] and kept.xyz[0, 0] == 49
+
+
+@pytest.mark.skipif(not os.environ.get("DUCKDB_PATH"), reason="needs the M1 DuckDB")
+def test_index_boxes_round_trip_to_the_ground_truth():
+    """Index boxes (keyframe ego frame) taken back to global, as predictions, must score as
+    perfect detections against the devkit-style ground truth: this catches frame, yaw and
+    size-order bugs in detect.index and detect.train.to_global."""
+    import duckdb
+
+    from detect.boxes import ground_truth
+    from detect.data import DetectionDataset
+    from detect.index import index_path
+    from detect.train import to_global
+
+    if not index_path().exists():
+        pytest.skip("run `python -m detect.index` first")
+    ds = DetectionDataset(index_path(), ["scene-0103"], train=False)
+    dets = []
+    for i in range(len(ds)):  # boxes with points: the ones evaluation keeps
+        b, labels = ds.boxes(i)
+        dets.append({"boxes": np.nan_to_num(b), "scores": np.ones(len(b), np.float32),
+                     "labels": labels})
+    tokens = [r["sample_token"] for r in ds.rows]
+    con = duckdb.connect(os.environ["DUCKDB_PATH"], read_only=True)
+    gt = ground_truth(con, tokens)
+    pred = to_global(dets, ds.rows, tokens)
+    res = Evaluation(filter_eval(gt, gt.racks, True), filter_eval(pred, gt.racks, False)).score()
+    present = [c for c, ap in res["AP"].items() if (gt.name == c).any()]
+    for c in present:
+        assert res["AP"][c] > 0.99, c
+    for c in present:
+        for m in ("trans_err", "orient_err", "scale_err"):
+            err = res["class_tp_errors"][f"{c}/{m}"]
+            assert np.isnan(err) or err < 1e-3, (c, m, err)
