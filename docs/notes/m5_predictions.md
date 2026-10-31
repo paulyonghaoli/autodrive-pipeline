@@ -120,3 +120,8 @@ upsamples to 1/2 instead of 1/4. Mini overfit check: pedestrian AP 0.93 vs 0.74 
 18. **Throughput 55–70 samples/s** (vs 80): the head and neck run on 4× the cells. Data
     wait stays ~1%, so the run takes 2.3–2.8 h.
 
+Scored in [m5_stride2.md](../results/m5_stride2.md): 16 right in direction and too
+pessimistic (pedestrian AP 0.709, +17; < 1 m neighbour recall 0.66); 17 right on cars, a
+little pessimistic on cones (+7.3) and mAP (+3.4), and it missed the construction-vehicle
+loss (−3.2); 18 right (55 samples/s, 2 h 42 min).
+

@@ -2,7 +2,7 @@
 
 A multi-sensor autonomous-driving data pipeline on nuScenes, with a PyTorch data-loader benchmark (Parquet / WebDataset / Lance, on local disk vs S3), scenario mining (structured features + CLIP search), and a data-engine loop around a real 3D lidar detector: does a mined training set beat a random one at the same labeling budget?
 
-**Status:** M1–M4, M2b and the M5 baseline + data-engine experiment done on full nuScenes trainval. M5's failure gallery is done; running: the 0.4 m-cell (stride 2) detector it pointed to. Left: the M6 write-up. See the plan's *Order of work*.
+**Status:** M1–M4, M2b and the M5 baseline + data-engine experiment done on full nuScenes trainval. Best detector: 0.418 mAP / 0.532 NDS (stride 2). Left: the M6 write-up. See the plan's *Order of work*.
 
 - Plan: [docs/PLAN.md](docs/PLAN.md)
 - Setup (WSL2): [docs/SETUP.md](docs/SETUP.md)
@@ -74,12 +74,13 @@ Full nuScenes trainval: 850 scenes, 2.6M sensor captures, 1.13M scored boxes. Pi
 | 150-scene labeling budget: mined vs random | motorcycle AP +3.2 [+0.7, +6.0] (0.114 vs 0.082) at equal overall mAP | [m5_budget_experiment.md](docs/results/m5_budget_experiment.md) |
 | 150-scene budget: model-uncertainty vs random | mAP +1.4 [+0.5, +2.3], almost all from traffic cones (+11.9 AP) | [m5_budget_experiment.md](docs/results/m5_budget_experiment.md) |
 | Failure gallery: why pedestrian AP is low | pedestrians within 1 m of another found 37% of the time vs 78% beyond 2 m: two people share or neighbour one 0.8 m output cell | [m5_failure_gallery.md](docs/results/m5_failure_gallery.md) |
+| The fix: 0.4 m heatmap cells (stride 2) | pedestrian AP 0.539 → 0.709 (+16.9 [+14.2, +19.8]), mAP 0.384 → 0.418, NDS 0.532; construction vehicle −3.2 | [m5_stride2.md](docs/results/m5_stride2.md) |
 
 ### What was learned
 - **Text queries find what you ask for; uncertainty finds what you didn't.** CLIP mining bought 53% more motorcycles and construction vehicles than random from images alone. The round-0 model's uncertainty bought 2.8× the traffic cones nobody had asked about, and won overall.
 - **Choosing scenes for one class takes them from another.** Each strategy cost 1–2 AP on cars or pedestrians.
 - **Separate intervals overlapping isn't a test.** Both runs see the same hard val scenes; a paired scene bootstrap is what separates a 3-point difference from noise. The pre-registered rule used overlap and failed; both readings are reported.
-- **Look at the failures before buying data.** The gallery showed the pedestrian deficit is a resolution limit (0.8 m heatmap cells), which no mined crowd scenes could fix; a 0.4 m head is the next run.
+- **Look at the failures before buying data.** The gallery showed the pedestrian deficit is a resolution limit (0.8 m heatmap cells), which no mined crowd scenes could fix; a 0.4 m head then raised pedestrian AP by 17 points and mAP by 3.4.
 - **Some classes don't respond to selection at this budget.** Bicycles and construction vehicles stayed near AP 0 for every strategy (the 700-scene ceiling reaches only 0.07–0.08 without copy-paste augmentation).
 
 ## Reproduce
