@@ -99,6 +99,20 @@ def test_metric_slices_are_sample_weights():
     assert 0 < ev.score()["AP"]["car"] < 1
 
 
+def test_paired_difference_cancels_shared_scene_difficulty():
+    from detect.paired import paired
+    # Four scenes of one sample each. A finds every car; B misses the car in scene 3 only.
+    gt = _boxset(4, [[0, 5, 5, 1], [1, -10, 3, 1], [2, 20, -7, 1], [3, 8, 8, 1]])
+    a = Evaluation(gt, gt)
+    b = Evaluation(gt, _boxset(4, [[0, 5, 5, 1], [1, -10, 3, 1], [2, 20, -7, 1], [3, 40, 40, 1]]))
+    scene = np.array(["s0", "s1", "s2", "s3"])
+    res = paired([a], [b], scene, ["AP/car"], n=200)["AP/car"]
+    # B is never better; replicates that drop scene 3 tie at 0 ((3/4)^4 ≈ 32% of them)
+    assert res["diff"] > 0 and res["lo"] >= 0 and 0.2 < res["p_le_0"] < 0.45
+    same = paired([a], [a], scene, ["AP/car"], n=50)["AP/car"]
+    assert same["diff"] == same["lo"] == same["hi"] == 0.0
+
+
 def test_filter_drops_cycles_in_racks_and_out_of_range():
     b = _boxset(1, [[0, 5, 5, 1], [0, 49, 0, 1], [0, 51, 0, 1]])
     b.name = np.array(["bicycle", "car", "car"])

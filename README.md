@@ -2,7 +2,7 @@
 
 A multi-sensor autonomous-driving data pipeline on nuScenes, with a PyTorch data-loader benchmark (Parquet / WebDataset / Lance, on local disk vs S3), scenario mining (structured features + CLIP search), and a data-engine loop around a real 3D lidar detector: does a mined training set beat a random one at the same labeling budget?
 
-**Status:** M1 (ingest) and M2 (data-loader benchmark) done. In progress: M3 (full nuScenes trainval ingest) and the M5 detector; then M4 (scenario mining) and the M5 data-engine experiment. See the plan's *Order of work*.
+**Status:** M1–M4, M2b and the M5 baseline + data-engine experiment done on full nuScenes trainval. Left: the failure gallery (M5 step 5) and the M6 write-up. See the plan's *Order of work*.
 
 - Plan: [docs/PLAN.md](docs/PLAN.md)
 - Setup (WSL2): [docs/SETUP.md](docs/SETUP.md)
@@ -61,6 +61,24 @@ nuScenes-mini sweeps replicated ×16 (62,960 samples, 67–112 GB per format, 2�
 - **A blocking decode call needs a thread, not just a stream.** nvJPEG on its own CUDA stream still blocked the host; a one-thread decode pipeline is what overlapped it with the step.
 - **The step overran in every PIL run** (60–66 ms for a 50 ms spin): the `pin_memory` thread re-copying 200 MB batches, found with py-spy across all processes.
 - **With a real model (M2b):** a ResNet-18 BEVDet-style camera encoder trained on each batch: PIL 55 → overlapped nvJPEG 129 samples/s, GPU idle 43% → 1%, 88% of the model's own ceiling (sharing the GPU with decode costs ~9%). With ResNet-50 the model is the bottleneck and the loader stops mattering. [real_model](docs/results/m2_real_model-cold-x16-rtx5090.md)
+
+## M3–M5 results: full nuScenes, a lidar detector, and what to label next
+
+Full nuScenes trainval: 850 scenes, 2.6M sensor captures, 1.13M scored boxes. Pillar detector (CenterPoint-style, plain PyTorch) scored with our own nuScenes metric, which matches the devkit to 1e-6, so per-slice AP and scene-bootstrap intervals are cheap.
+
+| Result | Number | Source |
+|---|---|---|
+| Ingest 850 scenes (dlt → DuckDB → dbt) | 11 min load, 66/66 dbt tests; camera trigger offsets p95 2.2 ms across all 850 logs | [m3_ingest_trainval.md](docs/results/m3_ingest_trainval.md) |
+| Scenario search over 205k camera frames | "pedestrians crossing at night" (2.2% of frames): hybrid p@20 1.00 [0.84, 1.00] vs CLIP 0.90, structured 0.25 | [m4_search_trainval.md](docs/results/m4_search_trainval.md) |
+| Detector, all 700 train scenes (ceiling) | mAP 0.384, NDS 0.514 on val; 1 h 57 min, 80 samples/s, 1% data wait | [m5_budget_experiment.md](docs/results/m5_budget_experiment.md) |
+| 150-scene labeling budget: mined vs random | motorcycle AP +3.2 [+0.7, +6.0] (0.114 vs 0.082) at equal overall mAP | [m5_budget_experiment.md](docs/results/m5_budget_experiment.md) |
+| 150-scene budget: model-uncertainty vs random | mAP +1.4 [+0.5, +2.3], almost all from traffic cones (+11.9 AP) | [m5_budget_experiment.md](docs/results/m5_budget_experiment.md) |
+
+### What was learned
+- **Text queries find what you ask for; uncertainty finds what you didn't.** CLIP mining bought 53% more motorcycles and construction vehicles than random from images alone. The round-0 model's uncertainty bought 2.8× the traffic cones nobody had asked about, and won overall.
+- **Choosing scenes for one class takes them from another.** Each strategy cost 1–2 AP on cars or pedestrians.
+- **Separate intervals overlapping isn't a test.** Both runs see the same hard val scenes; a paired scene bootstrap is what separates a 3-point difference from noise. The pre-registered rule used overlap and failed; both readings are reported.
+- **Some classes don't respond to selection at this budget.** Bicycles and construction vehicles stayed near AP 0 for every strategy (the 700-scene ceiling reaches only 0.07–0.08 without copy-paste augmentation).
 
 ## Reproduce
 ```bash

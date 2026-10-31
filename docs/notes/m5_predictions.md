@@ -56,6 +56,12 @@ run lands.
 | 3 | camera offsets within ~1 ms of mini, p95 < 3 ms | offsets within 0.4 ms of mini, p95 2.2 ms, 100% keyframe agreement over 850 logs | right; no per-log drift at all |
 | 5 | trainval training 45–70 samples/s, data wait 15–35% | 77 samples/s, data wait 1% (pilot: 212 scenes on disk, 12 workers, cold lidar reads) | wrong, pessimistic: the mini overfit's 28% wait came from 10-step epochs restarting the loader's prefetch, not from loading cost (~15 ms per sample on one core) |
 | 6 | baseline mAP 0.35–0.45, NDS 0.45–0.55; car 0.75–0.82, pedestrian 0.60–0.75, bicycle and construction vehicle < 0.15 | mAP 0.384, NDS 0.514; car 0.796, pedestrian 0.539, bicycle 0.073, construction vehicle 0.083 (20 epochs, 1 h 57 min at 80 samples/s, 1% data wait) | right, except pedestrian: 6 points under the range |
+| 7 | pedestrians lose more than cars between the 2 m and 0.5 m match thresholds (the 0.8 m cell) | baseline AP at 0.5 / 1 / 2 / 4 m: pedestrian 0.509 / 0.524 / 0.544 / 0.580, car 0.680 / 0.799 / 0.841 / 0.862. Pedestrian drops 3.5 points from 2 m to 0.5 m; car drops 16 | wrong: pedestrian localization is fine. Their AP is low even at 4 m, so they're missed or scored low, not placed badly. Cars lose at 0.5 m because a 4.5 m box's center is harder to pin down |
+| 8 | night pedestrian AP below day, but the gap < 10 AP | night 0.200 [0.000, 0.490] (15 scenes, 111 boxes) vs day 0.544 [0.501, 0.588] | no verdict: the point gap is 34 AP but the night interval covers almost everything, as m4_slices.md expected. Stays a failure-gallery question |
+| 9 | mined beats random on its target by 3–10 AP, CI may include zero | motorcycle +3.2 AP [+0.7, +6.0] (paired); bicycle −0.2, construction vehicle +0.9, both near AP 0 for everyone | right for motorcycle, at the bottom of the range; wrong for bicycle and construction vehicle, which no strategy could learn at this budget |
+| 10 | overall mAP within ±2 points across strategies | mined +0.3, uncertain +1.4 [+0.5, +2.3] vs random | right |
+| 11 | uncertainty lands between random and mined on the target, wins on classes nobody queried | motorcycle: uncertain −0.9 vs random (below both); traffic cone +11.9 vs random, +8.1 vs mined | half right: wrong on the target, right that it wins where nobody looked (cones) |
+| 12 | "mining didn't help" = mined and random within each other's CIs on the target in both seeds | separate CIs overlap on every slice in both seeds; the paired CI (chosen after seeing results) excludes zero for motorcycle | by the rule as written, mining didn't help; the paired reading says it did on motorcycle. Both reported |
 
 Details: [m3_ingest_trainval.md](../results/m3_ingest_trainval.md). Slice sizes, and why
 "night pedestrian" can't carry a claim (111 val boxes): [m4_slices.md](m4_slices.md).
@@ -77,3 +83,9 @@ so they aren't round 0's weak spots and aren't the mining target.
 - **Prediction:** mined beats random on bicycle, construction vehicle and motorcycle AP by
   more than the intervals' overlap in both seeds; overall mAP within ±2 points of random;
   uncertain between the two on those classes.
+
+**Round 1 verdict (2026-10-31):** failed as stated. Mined beat random on motorcycle in both
+seeds (0.120 / 0.107 vs 0.087 / 0.077) but the separate intervals overlap, and bicycle and
+construction vehicle stayed near 0 for every strategy. Overall mAP held within ±2 points.
+Uncertain wasn't between the two: it was lowest on motorcycle and best overall, from cones.
+Full write-up: [m5_budget_experiment.md](../results/m5_budget_experiment.md).
