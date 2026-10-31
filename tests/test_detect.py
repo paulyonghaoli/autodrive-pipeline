@@ -152,3 +152,15 @@ def test_selection_never_touches_val_and_respects_the_pool():
     assert random_scenes(pool("train", []), 75, seed=0) == first  # reproducible
     with pytest.raises(ValueError):
         pool("train", scenes("val")[:1])
+
+
+@pytest.mark.skipif(not os.environ.get("DUCKDB_PATH"), reason="needs the M1 DuckDB")
+def test_mined_selection_finds_the_night_scenes_from_images_alone():
+    from detect.select import mined_scenes, pool
+    from mining.embed import out_path
+
+    clip = out_path(os.environ["DUCKDB_PATH"])
+    if not clip.exists():
+        pytest.skip("run `python -m mining.embed` first")
+    picked = mined_scenes(pool("mini_train", []), 3, ["a dark street at night"], clip)
+    assert picked == ["scene-1077", "scene-1094", "scene-1100"]  # mini_train's night scenes
