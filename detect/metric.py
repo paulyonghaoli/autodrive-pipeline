@@ -146,6 +146,12 @@ class Evaluation:
         self.n_samples = len(gt.sample_tokens)
         self.matches = {(c, d): match(gt, pred, c, d) for c in CLASSES for d in DIST_THS}
 
+    def ap(self, cls: str, sample_weight: np.ndarray) -> float:
+        """One class's AP (mean over the distance thresholds): all a bootstrap of a
+        per-class slice needs, at a fraction of score()'s cost."""
+        return float(np.mean([calc_ap(curves(self.matches[(cls, d)], sample_weight))
+                              for d in DIST_THS]))
+
     def score(self, sample_weight: np.ndarray | None = None) -> dict:
         w = np.ones(self.n_samples) if sample_weight is None else np.asarray(sample_weight, float)
         ap = {c: float(np.mean([calc_ap(curves(self.matches[(c, d)], w)) for d in DIST_THS]))
@@ -185,6 +191,13 @@ def scene_bootstrap(ev: Evaluation, sample_scene: np.ndarray, keys: list[str],
         w = np.zeros(len(sample_scene))
         for s, c in zip(scenes, counts):
             w[scene_ix[s]] = c
+        if all(k.startswith("AP/") for k in keys):  # cheap path: only those classes' AP
+            for k in keys:
+                reps[k].append(ev.ap(k[3:], w * base))
+            continue
+        if keys == ["mAP"]:
+            reps["mAP"].append(float(np.mean([ev.ap(c, w * base) for c in CLASSES])))
+            continue
         res = ev.score(w * base)
         for k in keys:
             reps[k].append(pick(res, k))
