@@ -59,3 +59,21 @@ run lands.
 
 Details: [m3_ingest_trainval.md](../results/m3_ingest_trainval.md). Slice sizes, and why
 "night pedestrian" can't carry a claim (111 val boxes): [m4_slices.md](m4_slices.md).
+
+## Round 1, fixed before selection (2026-10-31 02:55)
+
+Round-0 model (75 random scenes, seed 0): mAP 0.171. Its weakest slices are the rare classes:
+bicycle AP 0.000 [0.000, 0.005], construction vehicle 0.001 [0.000, 0.010], motorcycle
+0.034 [0.006, 0.100]. Night (0.187, 7 classes) and rain (0.166) sit at its overall level,
+so they aren't round 0's weak spots and aren't the mining target.
+
+- **Mined** (75 more scenes, CLIP on images only; queries written now, not tuned on pool labels):
+  "a cyclist riding a bicycle on the road", "a construction site with an excavator or a
+  construction vehicle", "a person riding a motorcycle or scooter in traffic". Round-robin,
+  25 scenes each.
+- **Uncertain** (75 more scenes): the round-0 seed-0 model's mean detection entropy per scene.
+- **Random** (75 more scenes): already selected and running.
+- All: seed set + 75 = 150 scenes, 12,000 steps, training seeds 0 and 1, evaluated on all val.
+- **Prediction:** mined beats random on bicycle, construction vehicle and motorcycle AP by
+  more than the intervals' overlap in both seeds; overall mAP within ±2 points of random;
+  uncertain between the two on those classes.
