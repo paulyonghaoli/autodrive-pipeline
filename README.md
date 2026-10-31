@@ -108,3 +108,13 @@ Timings on an RTX 3060 laptop under WSL2 (~7 GB VM): `make ingest` ≈ 80 s, mos
 
 ## Data
 Uses [nuScenes](https://www.nuscenes.org) (CC BY-NC-SA 4.0): mini for M1–M2 and tests, full trainval from M3. Neither is included. Download it yourself and set `NUSCENES_ROOT` in `.env`. Derived data (samples, QA images, fixtures) is written to `DATA_OUT`, outside the repo.
+
+Disk, as of 2026-10-31 (WSL disk):
+
+| What | Size | Keep? |
+|---|---|---|
+| nuScenes mini (`~/data/nuscenes`) | 5 GB | yes: tests and M1–M2 |
+| trainval subset: `samples/` + `sweeps/LIDAR_TOP` + metadata | 249 GB | yes: M3–M5 |
+| M2 formats ×1 (Parquet, WebDataset, Lance) + WebDataset ×16 | 16 GB + 105 GB | yes: reruns of the M2 suites (other ×16 copies deleted; `formats.write ... --replicas 16` rebuilds them) |
+| trainval DuckDB, detection index, CLIP embeddings, detector runs | 2.6 GB | yes |
+| downloaded .tgz (314 GB on C:), Parquet/Lance ×16 (150 GB), cold-cache filler (53 GB, recreated by `make bench`) | — | deleted 2026-10-31 |

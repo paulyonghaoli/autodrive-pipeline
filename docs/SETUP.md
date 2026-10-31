@@ -51,11 +51,11 @@ In an editor, open `\\wsl.localhost\Ubuntu-24.04\home\<you>\projects\autodrive-p
    ```
 
 ## 6b. Full nuScenes trainval (from M3)
-1. Register on nuscenes.org and accept the terms (you do this). Download `v1.0-trainval_meta.tgz` from the site, then the 10 blobs (314 GB). The blob links behind the site's buttons are plain public URLs (`https://motional-nuscenes.s3.amazonaws.com/public/v1.0/v1.0-trainvalNN_blobs.tgz`), so fetch them from WSL, a couple at a time with resume, rather than all at once in a browser (ten in parallel saturated a home connection and stalled):
+1. Register on nuscenes.org and accept the terms (you do this). The download links behind the site's buttons are plain public URLs, listed in `scripts/trainval_urls.txt` (meta + 10 blobs, 314 GB). Fetch them from WSL, a couple at a time with resume, rather than all at once in a browser (ten in parallel saturated a home connection and stalled at 87 GB):
    ```bash
-   for i in $(seq -w 1 10); do echo "https://motional-nuscenes.s3.amazonaws.com/public/v1.0/v1.0-trainval${i}_blobs.tgz"; done > ~/data/trainval_urls.txt
-   scripts/download_trainval.sh ~/data/trainval_urls.txt /mnt/c/Users/<you>/Downloads 2 20M   # 2 at a time, 20 MB/s each
+   scripts/download_trainval.sh scripts/trainval_urls.txt /mnt/c/Users/<you>/Downloads 2 20M   # 2 at a time, 20 MB/s each
    ```
+   Measured: 3 h 21 min for the blobs (~26 MB/s average), three connection resets, all retried automatically.
 2. Extract on the WSL filesystem, keeping mini where it is. Only `samples/` (keyframes, all sensors) and `sweeps/LIDAR_TOP` are used; skipping camera and radar sweeps saves most of the space:
    ```bash
    scripts/extract_trainval.sh /mnt/c/Users/<you>/Downloads ~/data/nuscenes-trainval
@@ -70,7 +70,7 @@ In an editor, open `\\wsl.localhost\Ubuntu-24.04\home\<you>\projects\autodrive-p
    ln -sf .env.trainval .env    # back to mini: ln -sf .env.mini .env
    ```
    Each dataset gets its own DuckDB file and dlt state; the detection index lands in `$DATA_OUT/detection/<duckdb file name>/`. Tests expect mini.
-4. Disk: the blobs stay on C: (delete them once extraction is verified, if you need the space); the extracted subset and the detection set go on the WSL disk. Check `df -h ~` first.
+4. Disk: the blobs land on C: (delete them once extraction reports "all expected files present"; we did, 2026-10-31). Deleting inside WSL frees space in its virtual disk, not on C:; compacting the vhdx (`wsl --shutdown`, then `Optimize-VHD` or diskpart's `compact vdisk`) gives it back to Windows; the extracted subset and the detection set go on the WSL disk. Check `df -h ~` first.
 
 ## 7. Configure and install
 ```bash

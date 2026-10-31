@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Download nuScenes trainval blobs a few at a time, resumable, without flooding the network.
+# Download nuScenes trainval (meta + 10 blobs, 314 GB) a few at a time, resumable, without
+# flooding the network.
 #
-#     scripts/download_trainval.sh ~/data/trainval_urls.txt /mnt/c/Users/<you>/Downloads [parallel] [rate]
+#     scripts/download_trainval.sh [urls file] [download dir] [parallel] [rate]
+#     scripts/download_trainval.sh scripts/trainval_urls.txt /mnt/c/Users/<you>/Downloads 2 20M
 #
-# urls file: the download links copied from nuscenes.org (right-click -> copy link), one per
-# line. They're signed and expire: when one stops working, paste a fresh link and re-run;
-# each file resumes from its .part instead of starting over. A file only gets its final
-# name (v1.0-trainvalNN_blobs.tgz) once complete, which is what extract_trainval.sh waits for.
-# parallel: simultaneous downloads (default 2). rate: per-download cap for curl, e.g. 20M
-# (default: none).
+# urls file: one URL per line; default scripts/trainval_urls.txt, the public S3 links behind
+# the buttons on nuscenes.org (register and accept the terms there first). Each file resumes
+# from its .part if interrupted; it only gets its final name (v1.0-trainvalNN_blobs.tgz) once
+# complete, which is what extract_trainval.sh waits for.
+# parallel: simultaneous downloads (default 2; ten at once stalled a home connection).
+# rate: per-download cap for curl, e.g. 20M (default: none).
+# Measured 2026-10-30 with 2 x 20M: the 10 blobs in 3 h 21 min (~26 MB/s), 3 connection
+# resets, all retried by curl.
 set -euo pipefail
 
-urls=${1:?urls file}; dest=${2:?download dir}; parallel=${3:-2}; rate=${4:-}
+urls=${1:-$(dirname "$0")/trainval_urls.txt}; dest=${2:?download dir}; parallel=${3:-2}; rate=${4:-}
 mkdir -p "$dest"
 
 fetch() {
