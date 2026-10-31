@@ -55,6 +55,7 @@ run lands.
 | 2 | dbt tests pass at 85× | 66 / 66 pass, models in 11 s | right |
 | 3 | camera offsets within ~1 ms of mini, p95 < 3 ms | offsets within 0.4 ms of mini, p95 2.2 ms, 100% keyframe agreement over 850 logs | right; no per-log drift at all |
 | 5 | trainval training 45–70 samples/s, data wait 15–35% | 77 samples/s, data wait 1% (pilot: 212 scenes on disk, 12 workers, cold lidar reads) | wrong, pessimistic: the mini overfit's 28% wait came from 10-step epochs restarting the loader's prefetch, not from loading cost (~15 ms per sample on one core) |
+| 6 | baseline mAP 0.35–0.45, NDS 0.45–0.55; car 0.75–0.82, pedestrian 0.60–0.75, bicycle and construction vehicle < 0.15 | mAP 0.384, NDS 0.514; car 0.796, pedestrian 0.539, bicycle 0.073, construction vehicle 0.083 (20 epochs, 1 h 57 min at 80 samples/s, 1% data wait) | right, except pedestrian: 6 points under the range |
 
 Details: [m3_ingest_trainval.md](../results/m3_ingest_trainval.md). Slice sizes, and why
 "night pedestrian" can't carry a claim (111 val boxes): [m4_slices.md](m4_slices.md).
