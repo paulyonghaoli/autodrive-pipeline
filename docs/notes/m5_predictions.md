@@ -125,3 +125,20 @@ pessimistic (pedestrian AP 0.709, +17; < 1 m neighbour recall 0.66); 17 right on
 little pessimistic on cones (+7.3) and mAP (+3.4), and it missed the construction-vehicle
 loss (−3.2); 18 right (55 samples/s, 2 h 42 min).
 
+
+## Split heads (0.4 m for small classes, 0.8 m for vehicles), written before the run (2026-10-31)
+
+`detect.train --stride split`: the shared backbone stages feed two necks, one to stride 2
+(barrier, motorcycle, bicycle, pedestrian, traffic cone) and one to stride 4 (car, truck,
+construction vehicle, bus, trailer), each with its own head. Same 700 scenes, 20 epochs,
+seed and schedule. Mini overfit check: pedestrian 0.93, construction vehicle 1.00.
+
+19. **The small classes keep stride 2's gains:** pedestrian 0.69–0.72 (stride 2: 0.709),
+    cone, barrier and bicycle within ±3 AP of stride 2.
+20. **Construction vehicles come back:** ≥ 0.075 (stride 4: 0.083, stride 2: 0.051). Car
+    within ±1 of both. Truck and bus fall back toward their stride-4 values (−1 to −3 vs
+    stride 2), since they had gained at 0.4 m. **What would mean the hypothesis is wrong:**
+    construction vehicle ≤ 0.06, i.e. the 0.4 m cells weren't what cost it (seed noise on
+    a class at AP 0.05–0.08, or something about the shared stages).
+21. **mAP 0.413–0.428** (stride 2: 0.418): the vehicle gains and losses roughly cancel.
+    Throughput 45–52 samples/s (two necks and heads), 2.9–3.3 h.

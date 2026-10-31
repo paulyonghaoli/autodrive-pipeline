@@ -1,6 +1,7 @@
 """CenterPoint's losses and decoding: focal loss on the heatmaps, L1 on the regression at
 object centres; peaks of the heatmap back to boxes."""
 
+import numpy as np
 import torch
 from torch.nn import functional as F
 
@@ -30,22 +31,26 @@ def reg_loss(reg: torch.Tensor, batch: dict) -> torch.Tensor:
     return (F.l1_loss(pred, batch["reg"], reduction="none") * w).sum() / batch["mask"].sum().clamp(min=1)
 
 
-def total_loss(heatmap, reg, batch) -> tuple[torch.Tensor, dict]:
-    hm = focal_loss(heatmap, batch["heatmap"])
-    rg = reg_loss(reg, batch)
+def total_loss(outputs, batch) -> tuple[torch.Tensor, dict]:
+    """Summed over the heads, each normalized by its own objects (as CenterPoint's tasks)."""
+    hm = sum(focal_loss(h, t["heatmap"]) for (h, _), t in zip(outputs, batch["targets"]))
+    rg = sum(reg_loss(r, t) for (_, r), t in zip(outputs, batch["targets"]))
     return hm + REG_LOSS_WEIGHT * rg, {"heatmap": hm.item(), "reg": rg.item()}
 
 
 @torch.no_grad()
 def decode(heatmap: torch.Tensor, reg: torch.Tensor, grid: Grid, k: int = 500,
-           threshold: float = 0.05) -> list[dict]:
+           threshold: float = 0.05, classes: tuple[int, ...] | None = None) -> list[dict]:
     """Top-k heatmap peaks (a 3x3 max-pool stands in for NMS) -> boxes per sample, in the
-    ego frame: (n, 9) x y z w l h yaw vx vy, scores and labels."""
+    ego frame: (n, 9) x y z w l h yaw vx vy, scores and labels (heatmap channel i is class
+    classes[i])."""
     B, _, H, W = heatmap.shape
     scores = torch.sigmoid(heatmap.float())
     peaks = scores * (F.max_pool2d(scores, 3, 1, 1) == scores)
     top, idx = peaks.view(B, -1).topk(k)
     label, cell = idx // (H * W), idx % (H * W)
+    if classes is not None:
+        label = label.new_tensor(classes)[label]
     cy, cx = cell // W, cell % W
     r = reg.float().view(B, reg.shape[1], -1).gather(2, cell[:, None, :].expand(B, reg.shape[1], -1))
     x = (cx + r[:, 0]) * grid.cell + grid.x_range[0]
@@ -58,4 +63,15 @@ def decode(heatmap: torch.Tensor, reg: torch.Tensor, grid: Grid, k: int = 500,
         keep = top[b] > threshold
         out.append({"boxes": boxes[b][keep].cpu().numpy(), "scores": top[b][keep].cpu().numpy(),
                     "labels": label[b][keep].cpu().numpy()})
+    return out
+
+
+def decode_heads(outputs, heads, k: int = 500, threshold: float = 0.05) -> list[dict]:
+    """decode() per head, merged per sample and cut back to the k best (the metric's cap)."""
+    per_head = [decode(h, r, g, k, threshold, c) for (h, r), (g, c) in zip(outputs, heads)]
+    out = []
+    for parts in zip(*per_head):
+        d = {key: np.concatenate([p[key] for p in parts]) for key in parts[0]}
+        best = np.argsort(-d["scores"], kind="stable")[:k]
+        out.append({key: v[best] for key, v in d.items()})
     return out

@@ -11,7 +11,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from detect.boxes import CLASSES
-from detect.data import N_REG, Grid
+from detect.data import N_REG, Grid, heads
 
 
 def conv_bn(cin, cout, stride=1, k=3):
@@ -56,39 +56,44 @@ class PillarEncoder(nn.Module):
         return bev.view(batch_size, S, S, self.channels).permute(0, 3, 1, 2).contiguous()
 
 
+def up(ci, f):
+    return nn.Sequential(nn.ConvTranspose2d(ci, 128, f, f, bias=False),
+                         nn.BatchNorm2d(128, eps=1e-3, momentum=0.01), nn.ReLU(inplace=True))
+
+
+def neck(out_stride: int) -> nn.ModuleList:
+    """Brings the three stages to one output stride, 128 channels each."""
+    if out_stride == 4:
+        return nn.ModuleList([conv_bn(64, 128, stride=2),          # 1/2 -> 1/4
+                              conv_bn(128, 128, k=1),              # 1/4
+                              up(256, 2)])                         # 1/8 -> 1/4
+    if out_stride == 2:  # 0.4 m cells: neighbouring pedestrians stop sharing a cell
+        return nn.ModuleList([conv_bn(64, 128, k=1),               # 1/2
+                              up(128, 2),                          # 1/4 -> 1/2
+                              up(256, 4)])                         # 1/8 -> 1/2
+    raise ValueError(f"output stride {out_stride}: only 2 and 4 are built")
+
+
 class Backbone(nn.Module):
     """Three strided stages (1/2, 1/4, 1/8 of the BEV grid), each brought to the output
     stride (1/4, or 1/2 for a finer head) and concatenated: PointPillars' /
-    CenterPoint-pillar's RPN."""
+    CenterPoint-pillar's RPN. One neck per output stride; the stages are shared."""
 
-    def __init__(self, cin: int = 64, out_stride: int = 4):
+    def __init__(self, cin: int = 64, out_strides: tuple[int, ...] = (4,)):
         super().__init__()
 
         def stage(ci, co, n):
             return nn.Sequential(conv_bn(ci, co, 2), *[conv_bn(co, co) for _ in range(n)])
 
-        def up(ci, f):
-            return nn.Sequential(nn.ConvTranspose2d(ci, 128, f, f, bias=False),
-                                 nn.BatchNorm2d(128, eps=1e-3, momentum=0.01), nn.ReLU(inplace=True))
-
         self.s1, self.s2, self.s3 = stage(cin, 64, 3), stage(64, 128, 5), stage(128, 256, 5)
-        if out_stride == 4:
-            self.u1 = conv_bn(64, 128, stride=2)                  # 1/2 -> 1/4
-            self.u2 = conv_bn(128, 128, k=1)                      # 1/4
-            self.u3 = up(256, 2)                                  # 1/8 -> 1/4
-        elif out_stride == 2:  # 0.4 m cells: neighbouring pedestrians stop sharing a cell
-            self.u1 = conv_bn(64, 128, k=1)                       # 1/2
-            self.u2 = up(128, 2)                                  # 1/4 -> 1/2
-            self.u3 = up(256, 4)                                  # 1/8 -> 1/2
-        else:
-            raise ValueError(f"output stride {out_stride}: only 2 and 4 are built")
+        self.necks = nn.ModuleList([neck(s) for s in out_strides])
         self.out_channels = 384
 
-    def forward(self, x):
+    def forward(self, x) -> list[torch.Tensor]:
         a = self.s1(x)
         b = self.s2(a)
         c = self.s3(b)
-        return torch.cat([self.u1(a), self.u2(b), self.u3(c)], 1)
+        return [torch.cat([n[0](a), n[1](b), n[2](c)], 1) for n in self.necks]
 
 
 class CenterHead(nn.Module):
@@ -97,14 +102,14 @@ class CenterHead(nn.Module):
 
     BRANCHES: ClassVar[dict[str, int]] = {"offset": 2, "z": 1, "size": 3, "rot": 2, "vel": 2}
 
-    def __init__(self, cin: int, mid: int = 64):
+    def __init__(self, cin: int, n_classes: int = len(CLASSES), mid: int = 64):
         super().__init__()
         self.shared = conv_bn(cin, mid)
 
         def branch(co):
             return nn.Sequential(conv_bn(mid, mid), nn.Conv2d(mid, co, 3, 1, 1))
 
-        self.heatmap = branch(len(CLASSES))
+        self.heatmap = branch(n_classes)
         nn.init.constant_(self.heatmap[-1].bias, -2.19)  # initial score ~0.1: stable focal loss
         self.reg = nn.ModuleDict({k: branch(c) for k, c in self.BRANCHES.items()})
 
@@ -116,15 +121,34 @@ class CenterHead(nn.Module):
 
 
 class PillarDetector(nn.Module):
-    def __init__(self, grid: Grid | None = None):
-        super().__init__()
-        self.grid = grid = grid or Grid()
-        self.encoder = PillarEncoder(grid)
-        self.backbone = Backbone(self.encoder.channels, grid.stride)
-        self.head = CenterHead(self.backbone.out_channels)
+    """layout: detect.data.heads' name for which classes each head predicts, at what stride."""
 
-    def forward(self, points: torch.Tensor, batch_size: int):
-        """points (P, 6): batch slot, x y z intensity lag. Returns heatmap logits
-        (B, classes, S, S) and regression (B, 10, S, S) at the output stride."""
+    def __init__(self, layout: str = "4"):
+        super().__init__()
+        self.heads = heads(layout)
+        self.encoder = PillarEncoder(self.heads[0][0])
+        self.backbone = Backbone(self.encoder.channels, tuple(g.stride for g, _ in self.heads))
+        self.head = nn.ModuleList([CenterHead(self.backbone.out_channels, len(c))
+                                   for _, c in self.heads])
+
+    def forward(self, points: torch.Tensor, batch_size: int) -> list[tuple[torch.Tensor, torch.Tensor]]:
+        """points (P, 6): batch slot, x y z intensity lag. Per head: heatmap logits
+        (B, its classes, S, S) and regression (B, 10, S, S) at its output stride."""
         bev = self.encoder(points, batch_size)
-        return self.head(self.backbone(bev))
+        return [h(f) for h, f in zip(self.head, self.backbone(bev))]
+
+    def load_state_dict(self, state, *args, **kwargs):
+        """Also loads checkpoints from before the heads were a list (one head, one neck)."""
+        renames = {"backbone.u1.": "backbone.necks.0.0.", "backbone.u2.": "backbone.necks.0.1.",
+                   "backbone.u3.": "backbone.necks.0.2."}
+        if any(k.startswith("backbone.u1.") for k in state):
+            fixed = {}
+            for k, v in state.items():
+                for old, new in renames.items():
+                    if k.startswith(old):
+                        k = new + k[len(old):]
+                if k.startswith("head.") and not k[5].isdigit():
+                    k = "head.0." + k[5:]
+                fixed[k] = v
+            state = fixed
+        return super().load_state_dict(state, *args, **kwargs)

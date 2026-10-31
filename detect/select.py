@@ -100,17 +100,17 @@ def uncertain_scenes(candidates: list[str], n: int, run: str, workers: int = 12)
 
     import torch
 
-    from detect.data import DetectionDataset, Grid, available_scenes
+    from detect.data import DetectionDataset, available_scenes
     from detect.model import PillarDetector
     from detect.train import predict
 
     run_dir = Path(os.environ["DATA_OUT"]) / "detect_runs" / run
     cfg = json.loads((run_dir / "config.json").read_text())
     on_disk = available_scenes(Path(cfg["index"]))
-    grid = Grid(stride=cfg.get("stride", 4))
+    layout = str(cfg.get("stride", 4))
     ds = DetectionDataset(Path(cfg["index"]), [c for c in candidates if c in on_disk],
-                          train=False, n_sweeps=cfg["sweeps"], grid=grid)
-    model = PillarDetector(grid).cuda()
+                          train=False, n_sweeps=cfg["sweeps"], layout=layout)
+    model = PillarDetector(layout).cuda()
     model.load_state_dict(torch.load(run_dir / "model.pt", map_location="cuda"))
     dets = predict(model, ds, argparse.Namespace(batch_size=8, workers=workers))
     per_scene: dict[str, list[float]] = {}

@@ -23,9 +23,9 @@ from dotenv import load_dotenv
 from torch.utils.data import DataLoader
 
 from detect.boxes import CLASSES, BoxSet, default_attribute, filter_eval, ground_truth
-from detect.data import DetectionDataset, Grid, available_scenes, collate
+from detect.data import LAYOUTS, DetectionDataset, available_scenes, collate
 from detect.index import index_path
-from detect.loss import decode, total_loss
+from detect.loss import decode_heads, total_loss
 from detect.metric import Evaluation
 from detect.model import PillarDetector
 from detect.splits import scenes as split_scenes
@@ -75,8 +75,8 @@ def predict(model, ds: DetectionDataset, args) -> list[dict]:
     for batch in loader:
         pts = batch["points"].cuda(non_blocking=True)
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            hm, reg = model(pts, len(batch["index"]))
-        dets += decode(hm, reg, ds.grid)
+            outputs = model(pts, len(batch["index"]))
+        dets += decode_heads(outputs, ds.heads)
     return dets
 
 
@@ -106,8 +106,9 @@ def main(argv=None) -> None:
     ap.add_argument("--no-augment", action="store_true")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--log-every", type=int, default=50)
-    ap.add_argument("--stride", type=int, default=4, choices=(2, 4),
-                    help="output stride: 4 = 0.8 m heatmap cells, 2 = 0.4 m")
+    ap.add_argument("--stride", default="4", choices=LAYOUTS,
+                    help="output stride: 4 = 0.8 m heatmap cells, 2 = 0.4 m, split = 0.4 m "
+                         "for the small classes and 0.8 m for the vehicles")
     args = ap.parse_args(argv)
 
     torch.manual_seed(args.seed)
@@ -124,10 +125,10 @@ def main(argv=None) -> None:
                   "using those", flush=True)
         if not used:
             raise SystemExit(f"no {split} scenes on disk")
-    grid = Grid(stride=args.stride)
     train_ds = DetectionDataset(index, train_scenes, train=not args.no_augment,
-                                n_sweeps=args.sweeps, grid=grid, seed=args.seed)
-    val_ds = DetectionDataset(index, val_scenes, train=False, n_sweeps=args.sweeps, grid=grid)
+                                n_sweeps=args.sweeps, layout=args.stride, seed=args.seed)
+    val_ds = DetectionDataset(index, val_scenes, train=False, n_sweeps=args.sweeps,
+                              layout=args.stride)
     (out / "config.json").write_text(json.dumps(
         {**vars(args), "train_scenes": train_scenes, "val_scenes": val_scenes,
          "requested_train_scenes": len(requested["train"]),
@@ -139,7 +140,7 @@ def main(argv=None) -> None:
                         num_workers=args.workers, collate_fn=collate, pin_memory=True,
                         drop_last=True, persistent_workers=args.workers > 0)
     steps = args.steps or args.epochs * len(loader)
-    model = PillarDetector(grid).cuda()
+    model = PillarDetector(args.stride).cuda()
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=args.lr, total_steps=steps,
                                                 pct_start=0.4, div_factor=10)
@@ -157,10 +158,12 @@ def main(argv=None) -> None:
             except StopIteration:
                 break
             t_wait += time.perf_counter() - tw
-            batch = {k: v.cuda(non_blocking=True) for k, v in batch.items()}
+            batch["points"] = batch["points"].cuda(non_blocking=True)
+            batch["targets"] = [{k: v.cuda(non_blocking=True) for k, v in t.items()}
+                                for t in batch["targets"]]
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                hm, reg = model(batch["points"], len(batch["index"]))
-            loss, parts = total_loss(hm, reg, batch)
+                outputs = model(batch["points"], len(batch["index"]))
+            loss, parts = total_loss(outputs, batch)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 35)

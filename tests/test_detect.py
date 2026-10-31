@@ -9,8 +9,8 @@ import torch
 from dotenv import load_dotenv
 
 from detect.boxes import BoxSet, filter_eval, in_boxes
-from detect.data import Grid, augment, targets
-from detect.loss import decode
+from detect.data import Grid, augment, heads, targets
+from detect.loss import decode, decode_heads
 from detect.metric import Evaluation
 
 load_dotenv()
@@ -46,16 +46,50 @@ def test_targets_decode_back_to_the_boxes(stride):
     np.testing.assert_allclose(got[known, 7:], want[known, 7:], atol=1e-4)
 
 
+def test_split_heads_targets_decode_back_to_the_boxes():
+    """Each box lands on exactly one head, and the merged decode gives every box back
+    with its class."""
+    layout = heads("split")
+    assert sorted(c for _, cs in layout for c in cs) == list(range(10))
+    outputs = []
+    for grid, classes in layout:
+        t = targets(BOXES, LABELS, grid, classes)
+        S = grid.out_size
+        assert t["heatmap"].shape[0] == len(classes) and t["mask"].sum() == np.isin(LABELS, classes).sum()
+        reg = torch.zeros(1, 10, S * S)
+        for k in range(int(t["mask"].sum())):
+            reg[0, :, t["ind"][k]] = torch.from_numpy(t["reg"][k])
+        outputs.append((_logits(t), reg.view(1, 10, S, S)))
+    det = decode_heads(outputs, layout, threshold=0.5)[0]
+    order = np.argsort(det["labels"])
+    assert list(det["labels"][order]) == sorted(LABELS)
+    np.testing.assert_allclose(det["boxes"][order][:, :7], BOXES[np.argsort(LABELS)][:, :7], atol=1e-4)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="the pillar encoder runs on the GPU")
-@pytest.mark.parametrize("stride", [4, 2])
-def test_model_outputs_at_its_grid_stride(stride):
+@pytest.mark.parametrize("layout", ["4", "2", "split"])
+def test_model_outputs_at_each_heads_stride(layout):
     from detect.model import PillarDetector
-    grid = Grid(stride=stride)
     pts = torch.zeros(200, 6, device="cuda")
     pts[:, 1:3] = torch.rand(200, 2, device="cuda") * 100 - 50
     pts[100:, 0] = 1
-    hm, reg = PillarDetector(grid).cuda()(pts, 2)
-    assert hm.shape == (2, 10, grid.out_size, grid.out_size) and reg.shape[1:] == (10, *hm.shape[2:])
+    outputs = PillarDetector(layout).cuda()(pts, 2)
+    for (hm, reg), (grid, classes) in zip(outputs, heads(layout), strict=True):
+        S = grid.out_size
+        assert hm.shape == (2, len(classes), S, S) and reg.shape == (2, 10, S, S)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="the pillar encoder runs on the GPU")
+def test_model_loads_single_head_checkpoints_from_before_the_head_list():
+    from detect.model import PillarDetector
+    new = PillarDetector("4").state_dict()
+    old = {}
+    for k, v in new.items():  # the M5 runs' key names
+        for i in range(3):
+            k = k.replace(f"backbone.necks.0.{i}.", f"backbone.u{i + 1}.")
+        old[k.replace("head.0.", "head.")] = v
+    assert any(k.startswith("backbone.u1.") for k in old)
+    PillarDetector("4").load_state_dict(old)  # strict
 
 
 def test_augmentation_keeps_points_inside_their_boxes():
