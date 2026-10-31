@@ -51,7 +51,11 @@ In an editor, open `\\wsl.localhost\Ubuntu-24.04\home\<you>\projects\autodrive-p
    ```
 
 ## 6b. Full nuScenes trainval (from M3)
-1. On nuscenes.org, **Full dataset (v1.0) → Trainval**: download `v1.0-trainval_meta.tgz` and the 10 `v1.0-trainval{01..10}_blobs.tgz` (~300 GB in total; a browser downloads them to `C:\Users\<you>\Downloads`). You do this step yourself; it needs your account.
+1. Register on nuscenes.org and accept the terms (you do this). Download `v1.0-trainval_meta.tgz` from the site, then the 10 blobs (314 GB). The blob links behind the site's buttons are plain public URLs (`https://motional-nuscenes.s3.amazonaws.com/public/v1.0/v1.0-trainvalNN_blobs.tgz`), so fetch them from WSL, a couple at a time with resume, rather than all at once in a browser (ten in parallel saturated a home connection and stalled):
+   ```bash
+   for i in $(seq -w 1 10); do echo "https://motional-nuscenes.s3.amazonaws.com/public/v1.0/v1.0-trainval${i}_blobs.tgz"; done > ~/data/trainval_urls.txt
+   scripts/download_trainval.sh ~/data/trainval_urls.txt /mnt/c/Users/<you>/Downloads 2 20M   # 2 at a time, 20 MB/s each
+   ```
 2. Extract on the WSL filesystem, keeping mini where it is. Only `samples/` (keyframes, all sensors) and `sweeps/LIDAR_TOP` are used; skipping camera and radar sweeps saves most of the space:
    ```bash
    scripts/extract_trainval.sh /mnt/c/Users/<you>/Downloads ~/data/nuscenes-trainval
