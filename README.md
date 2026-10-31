@@ -1,13 +1,63 @@
 # autodrive-pipeline
 
-A multi-sensor autonomous-driving data pipeline on nuScenes, with a PyTorch data-loader benchmark (Parquet / WebDataset / Lance, on local disk vs S3), scenario mining (structured features + CLIP search), and a data-engine loop around a real 3D lidar detector: does a mined training set beat a random one at the same labeling budget?
+A multi-sensor autonomous-driving data pipeline on full nuScenes (850 scenes, 2.6M sensor captures), built to answer data questions with numbers: what starves a training GPU, how to sync sensors that trigger each other, how to find rare scenarios in 205k camera frames, and whether choosing which scenes to label beats choosing at random, measured on a real 3D lidar detector trained through the pipeline.
 
-**Status:** M1–M4, M2b and the M5 baseline + data-engine experiment done on full nuScenes trainval. Best detector: 0.418 mAP / 0.532 NDS (stride 2). Left: the M6 write-up. See the plan's *Order of work*.
+Dagster orchestrates dlt → DuckDB → dbt for metadata, plain Python for the binary data, Parquet / WebDataset / Lance on local disk and S3 for training data, CLIP for search, and a CenterPoint-style pillar detector in plain PyTorch. One laptop: RTX 5090 Laptop GPU (24 GB), 32 GB WSL2 VM.
+
+**Status:** M1–M6 done (branch `m3-full-nuscenes-detector`). Best detector: 0.418 mAP / 0.532 NDS on nuScenes val. Plan and history: [docs/PLAN.md](docs/PLAN.md).
+
+## Headline results
+
+Every number links to the report that produced it. Predictions were written down before each experiment ran, and the misses are kept: [m2](docs/notes/m2_predictions.md), [m3–m5](docs/notes/m5_predictions.md).
+
+| Question | Answer | Source |
+|---|---|---|
+| What starves the GPU when training on six full-resolution cameras? | JPEG decode, not the storage format: Parquet, WebDataset and Lance tie at 56 samples/s with the GPU idle 42%. nvJPEG decode overlapped with the step: **142–150 samples/s, GPU idle 1–3% (2.7×)**, on fewer CPU cores | [m2_summary.md](docs/results/m2_summary.md) |
+| How do you sync 6 cameras and 5 radars to a spinning lidar? | Not by nearest timestamp (75% agreement with nuScenes' own pairing on the front cameras). The lidar triggers each camera at a fixed offset; matching at that offset gives **100% agreement, p95 2.2 ms over all 850 logs** | [m1_sync.md](docs/results/m1_sync.md), [m3_ingest_trainval.md](docs/results/m3_ingest_trainval.md) |
+| Can you find "pedestrians crossing at night" (2.2% of frames)? | CLIP alone p@20 0.90, structured features 0.25, **hybrid 1.00 [0.84, 1.00]** | [m4_search_trainval.md](docs/results/m4_search_trainval.md) |
+| With a budget of 150 labeled scenes, does choosing beat random? | CLIP-mined scenes: **motorcycle AP +3.2 [+0.7, +6.0]** at equal mAP. Model-uncertainty scenes: **mAP +1.4 [+0.5, +2.3]**, from traffic cones nobody asked for. Bicycles: no strategy helped | [m5_budget_experiment.md](docs/results/m5_budget_experiment.md) |
+| Why was pedestrian AP low, and what fixed it? | A failure gallery showed pedestrians lost in groups: two people in one 0.8 m heatmap cell. 0.4 m cells: **pedestrian AP 0.539 → 0.709 (+16.9 [+14.2, +19.8])**, mAP 0.384 → 0.418. No amount of mined crowd data would have fixed a resolution limit | [m5_failure_gallery.md](docs/results/m5_failure_gallery.md), [m5_stride2.md](docs/results/m5_stride2.md) |
+
+Intervals are 95% scene bootstraps (val scenes resampled; keyframes within a scene are correlated), paired where two models are compared. That needs a metric cheap enough to run 1,000 times, so the nuScenes detection metric is reimplemented ([detect/metric.py](detect/metric.py)) and tested against the devkit to 1e-6.
+
+![Per-class AP for each heatmap-head layout](docs/results/m5_ap_by_head.png)
+
+## How it fits together
+
+```
+nuScenes JSON (mini: 10 scenes, trainval: 850)          .pcd.bin lidar, .jpg cameras
+        │                                                         │
+        ▼ dlt                                                     │
+DuckDB raw.* ──dbt──▶ staging ─▶ intermediate ─▶ marts            │
+   (66 data tests)          │                    │                │
+                            ▼                    │                │
+           time sync: per-camera trigger offsets │                │
+                            │                    │                │
+   ┌────────────────────────┼────────────────────┼────────────────┘
+   ▼                        ▼                    ▼
+M1 samples (ego frame,   M5 detection index   M4 structured features + CLIP
+versioned by content)    (10 lidar sweeps,       embeddings (Lance) ─▶ scenario search
+   │                      ego-frame boxes)                  │
+   ▼                        │                               │ text queries
+M2 Parquet / WebDataset /   ▼                               ▼
+Lance, local disk + S3  ┌─▶ choose scenes: random | CLIP-mined | model-uncertain
+   │                    │                    │
+   ▼                    │                    ▼
+loader benchmark        │     train the pillar detector (plain PyTorch)
+(GPU data-wait %)       │                    │
+                        │                    ▼
+                        │     our nuScenes metric: per-slice AP, scene bootstrap
+                        │                    │
+                        └──── failure gallery: which boxes are missed, and why
+```
+
+Dagster runs the ingest assets (dlt, dbt, sync, samples, detection index); training, search and the benchmark are CLIs ([Reproduce](#reproduce)).
 
 - Plan: [docs/PLAN.md](docs/PLAN.md)
 - Setup (WSL2): [docs/SETUP.md](docs/SETUP.md)
 - Reading guide: [docs/READING.md](docs/READING.md)
 - Hands-on tutorial (labs against this repo's data): [docs/TUTORIAL.md](docs/TUTORIAL.md)
+
 
 ## M1 results: multi-sensor ingest
 
@@ -87,14 +137,21 @@ Full nuScenes trainval: 850 scenes, 2.6M sensor captures, 1.13M scored boxes. Pi
 ```bash
 make setup s3-up check   # once; see docs/SETUP.md
 make m1                  # dlt → dbt → sync → projection QA → samples → manifest
-make devkit-fixtures     # reference projections for the golden tests
+make devkit-fixtures devkit-detection-fixtures   # reference outputs for the golden tests
 make test
 
 # M2: write each format at x16 first, e.g. uv run python -m formats.write wds --replicas 16
 make bench SUITE=baseline   # one suite, cold cache, 3 repeats, then its report
-make bench-plot             # the chart above
+make bench-plot             # the GPU-utilization chart
+
+# M3–M5 on full trainval: download and extract (docs/SETUP.md 6b), point .env at trainval
+make ingest-trainval        # 850 scenes: dlt → dbt (+ tests) → sync → detection index, ~25 min
+make mine                   # CLIP-embed 205k keyframe images (~10 min), the search table
+make detect STRIDE=2 RUN=tv-baseline-700-s2   # 700 scenes, 20 epochs (~2.7 h); slices, gallery
+make budget                 # the 150-scene labeling-budget experiment, ~11 h
+make detect-plot            # the per-class AP chart
 ```
-Timings on an RTX 3060 laptop under WSL2 (~7 GB VM): `make ingest` ≈ 80 s, most of it the dlt load. The first `make samples` takes ≈ 5 min, almost all file I/O on a cold cache; a re-run that reuses everything takes ≈ 30 s, mostly Dagster start-up.
+Timings: on an RTX 3060 laptop under WSL2 (~7 GB VM), `make ingest` (mini) takes ≈ 80 s, most of it the dlt load; the first `make samples` ≈ 5 min, a re-run that reuses everything ≈ 30 s. M3–M5 timings are from the RTX 5090 Laptop.
 
 ## Layout
 | Path | What |
@@ -104,8 +161,8 @@ Timings on an RTX 3060 laptop under WSL2 (~7 GB VM): `make ingest` ≈ 80 s, mos
 | `formats/` | Writers and readers per storage format (M2) |
 | `bench/` | Data-loader benchmark harness, configs, results (M2) |
 | `mining/` | Scenario features, embeddings, search, sampling (M4) |
-| `detect/` | Pillar detector, training, our nuScenes detection metric (M5) |
-| `scripts/` | Environment check, S3 init, devkit fixture generation |
+| `detect/` | Pillar detector, training, our nuScenes detection metric, scene selection, paired bootstrap, failure gallery (M5) |
+| `scripts/` | Environment check, S3 init, devkit fixtures, trainval download/extract, the budget experiment |
 | `labs/` | Tutorial lab code (e.g. the naive DataLoader baseline) |
 | `docs/results/` | Generated reports, one per pipeline stage |
 

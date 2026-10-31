@@ -1,4 +1,4 @@
-.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures devkit-detection-fixtures ingest samples m1 bench bench-plot mine detect-index detect-overfit
+.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures devkit-detection-fixtures ingest ingest-trainval samples m1 bench bench-plot mine detect-index detect-overfit detect detect-plot budget
 
 # .env feeds make targets too (dbt reads DUCKDB_PATH from the environment)
 -include .env
@@ -77,8 +77,17 @@ bench: ## M2: one suite, cold, 3 repeats, then its report (make bench SUITE=work
 bench-plot: ## M2: the GPU-utilization-vs-step chart
 	uv run python -m bench.plots
 
-mine:
-	@echo "M4: not built yet"
+# M3 on full trainval (.env -> .env.trainval, docs/SETUP.md 6b): metadata, dbt models and
+# marts, time sync and the detection index. No projection QA or samples: those are M1's, on mini.
+TRAINVAL_SELECT := group:raw or key:"staging/*" or key:"intermediate/*" or key:"mart/*" \
+	or +key:sync_report or key:detection_index
+
+ingest-trainval: dbt-parse ## M3: 850 scenes, dlt -> dbt (+ tests) -> sync -> detection index (~25 min)
+	$(MATERIALIZE) --select '$(TRAINVAL_SELECT)'
+
+mine: ## M4: CLIP-embed every keyframe camera image, then the search evaluation table
+	uv run python -m mining.embed
+	uv run python -m mining.search
 
 detect-index: ## M5: keyframe index (sweeps, transforms, ego-frame boxes) from $DUCKDB_PATH
 	$(MATERIALIZE) --select 'key:"intermediate/int_keyframe_boxes" or key:detection_index'
@@ -86,3 +95,17 @@ detect-index: ## M5: keyframe index (sweeps, transforms, ego-frame boxes) from $
 detect-overfit: detect-index ## M5 done-check: one scene, no augmentation; should reach ~0.99 AP on cars
 	uv run python -m detect.train --train scene-0061 --val scene-0061 --no-augment --steps 600 \
 		--lr 2e-3 --log-every 100 --name overfit-0061
+
+RUN ?= tv-baseline-700-split
+STRIDE ?= split
+detect: ## M5: train on all 700 train scenes, score on val; then slices and the failure gallery
+	uv run python -m detect.train --train train --val val --epochs 20 --workers 12 \
+		--log-every 500 --stride $(STRIDE) --name $(RUN)
+	uv run python -m detect.report $(RUN)
+	uv run python -m detect.gallery $(RUN) --out $(DATA_OUT)/gallery/$(RUN)
+
+detect-plot: ## M5: per-class AP of the three heads chart in docs/results
+	uv run python -m detect.plots
+
+budget: ## M5: the 150-scene labeling-budget experiment, ~11 h (scripts/budget_experiment.sh)
+	scripts/budget_experiment.sh $(DATA_OUT)/budget
