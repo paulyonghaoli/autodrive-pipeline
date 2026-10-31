@@ -45,6 +45,16 @@ SUITES = {
     # The fixed pipeline across step times (50 ms is in "overlap"): bench.plots' dashed lines
     "fixed_step": _grid("step_ms", [0.0, 10.0, 200.0], readers=READERS[1:], decoder="nvjpeg",
                         overlap_decode=True),
+    # M2b: a real training step instead of the spin. ResNet-18 (~53 ms alone, M2's 50 ms
+    # step) across the decoder fixes; ResNet-50 (~160 ms alone) to show when the loader stops
+    # mattering. WebDataset only: M2 showed the streaming formats tie.
+    "real_model": [{**BASE, "reader": "wds", "model": m, **d}
+                   for m, ds in [("bev_r18", [{"decoder": "pil"}, {"decoder": "turbo"},
+                                              {"decoder": "nvjpeg"},
+                                              {"decoder": "nvjpeg", "overlap_decode": True}]),
+                                 ("bev_r50", [{"decoder": "pil"},
+                                              {"decoder": "nvjpeg", "overlap_decode": True}])]
+                   for d in ds],
     # Local disk vs the local S3 store (x1: the x16 sets don't fit in it twice). Fetch only at
     # the 50 ms step and at step 0 (storage's own ceiling), and the fastest full pipeline
     # (nvJPEG, overlapped): where storage could actually show.

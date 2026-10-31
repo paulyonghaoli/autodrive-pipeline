@@ -87,3 +87,16 @@ def test_s3_storage_reads_the_same_samples(reader):
     s3 = next(iter(build_loader(RunConfig(**kw, storage="s3"))))
     assert all((a == b).all() for a, b in zip(local[0], s3[0]))
     assert (local[1] == s3[1]).all()
+
+
+@pytest.mark.parametrize("decoder,overlap", [("pil", False), ("turbo", False), ("nvjpeg", True)])
+def test_real_model_step_trains_on_every_decoder_layout(decoder, overlap):
+    import torch
+
+    from bench.harness import RunConfig, run
+    if not torch.cuda.is_available():
+        pytest.skip("the real step needs CUDA")
+    r = run(RunConfig(reader="wds", decoder=decoder, overlap_decode=overlap, model="bev_r50",
+                      num_workers=2, n_batches=3, warmup_batches=1, batch_size=2, shuffle=False))
+    assert r["batches"] == 3 and r["model_step_ms_alone"] > 0
+    assert r["gpu_busy_fraction"] > 0

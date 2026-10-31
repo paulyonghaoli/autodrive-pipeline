@@ -51,7 +51,10 @@ class RunConfig:
     num_workers: int = 4
     prefetch_factor: int = 2
     batch_size: int = 8
-    step_ms: float = 50.0  # simulated GPU time per step
+    step_ms: float = 50.0  # simulated GPU time per step (model="sim" only)
+    # sim = the calibrated GPU spin; bev_r18 / bev_r50 = a real training step on the decoded
+    # images (RealStep: the camera encoder of a BEVDet-style model). M2b.
+    model: str = "sim"
     n_batches: int = 100  # measured, after warmup
     warmup_batches: int = 5  # excluded from steady-state stats (but first_batch_s is kept)
     shuffle: bool = True
@@ -173,6 +176,52 @@ class TreeSampler(threading.Thread):
         self.sample()
 
 
+class RealStep:
+    """A real training step on the batch's decoded images: the camera encoder of a
+    BEVDet-style model (ResNet-18 or -50 at BEVDet's 256 x 704 input, then a 1x1 neck), with
+    forward, backward and an AdamW update in bf16. Labels don't matter for throughput, so
+    the loss is a placeholder on the features. It shares the GPU with nvJPEG decode, which
+    the simulated spin didn't (M2's main caveat).
+
+    Accepts the layouts the decoders produce: (B, cams, H, W, 3) from PIL, (B, cams, 3, H, W)
+    from turbo, (N, 3, H, W) from nvJPEG; resizes on the GPU."""
+
+    INPUT = (256, 704)
+
+    def __init__(self, device, depth: int = 50):
+        import torchvision
+        trunk = getattr(torchvision.models, f"resnet{depth}")(weights=None)
+        width = 2048 if depth >= 50 else 512
+        self.net = torch.nn.Sequential(*list(trunk.children())[:-2], torch.nn.Conv2d(width, 256, 1))
+        self.net = self.net.to(device, memory_format=torch.channels_last)
+        self.opt = torch.optim.AdamW(self.net.parameters(), lr=1e-4)
+        self.mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1) * 255
+        self.std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1) * 255
+
+    def __call__(self, images: torch.Tensor):
+        if images.shape[-1] == 3:  # HWC (PIL path)
+            images = images.movedim(-1, -3)
+        x = images.reshape(-1, *images.shape[-3:]).float()
+        x = torch.nn.functional.interpolate(x, size=self.INPUT, mode="bilinear", antialias=False)
+        x = ((x - self.mean) / self.std).contiguous(memory_format=torch.channels_last)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            loss = self.net(x).float().pow(2).mean()
+        self.opt.zero_grad(set_to_none=True)
+        loss.backward()
+        self.opt.step()
+        torch.cuda.synchronize()  # a step ends when the GPU is done, like loss.item()
+
+    def time_alone(self, batch_images: int, h: int = 900, w: int = 1600, n: int = 10) -> float:
+        """ms per step on a synthetic batch already on the GPU: the model's own ceiling."""
+        x = torch.randint(0, 255, (batch_images, 3, h, w), dtype=torch.uint8, device=self.mean.device)
+        for _ in range(3):
+            self(x)
+        t = time.perf_counter()
+        for _ in range(n):
+            self(x)
+        return (time.perf_counter() - t) / n * 1000
+
+
 class GpuStep:
     """Keeps the GPU busy for a fixed *wall-clock* time. CPU sleep if there's no GPU.
 
@@ -248,6 +297,14 @@ def run(cfg: RunConfig) -> dict:
 
     step = GpuStep()
     device = torch.device("cuda" if step.cuda else "cpu")
+    real = None
+    if cfg.model in ("bev_r18", "bev_r50"):
+        if not (step.cuda and cfg.decode):
+            raise ValueError(f"model={cfg.model} needs CUDA and decoded images")
+        real = RealStep(device, depth=int(cfg.model[5:]))
+        result["model_step_ms_alone"] = real.time_alone(cfg.batch_size * cfg.cameras)
+    elif cfg.model != "sim":
+        raise ValueError(f"unknown model {cfg.model!r}")
     sampler = TreeSampler()
     sampler.start()
     t_start = time.perf_counter()
@@ -280,22 +337,25 @@ def run(cfg: RunConfig) -> dict:
         t1 = time.perf_counter()
         if first_batch_s is None:
             first_batch_s = t1 - t_start  # includes worker start-up and file opening
+        on_gpu = None  # the decoded images the step trains on
         if cfg.to_device and step.cuda:
             if not gpu_decode:
-                images.to(device, non_blocking=True)
+                on_gpu = images.to(device, non_blocking=True)
             for p in points:
                 p.to(device, non_blocking=True)
             torch.cuda.synchronize()
         t2 = time.perf_counter()
         if gpu_decode:  # GPU time the model doesn't get: counted apart from wait and step
             if cfg.overlap_decode:  # step this batch's predecessor; decode this one meanwhile
-                if pending is not None:
-                    pending.result()
+                on_gpu = pending.result() if pending is not None else None
                 pending = pool.submit(gpu_decode_batch, images)
             else:
-                gpu_decode_batch(images)
+                on_gpu = gpu_decode_batch(images)
         t2d = time.perf_counter()
-        step(cfg.step_ms)
+        if real is None:
+            step(cfg.step_ms)
+        elif on_gpu is not None:  # overlap mode has nothing to train on at the first batch
+            real(on_gpu)
         t3 = time.perf_counter()
         if i == cfg.warmup_batches - 1:
             sampler.mark_steady()
