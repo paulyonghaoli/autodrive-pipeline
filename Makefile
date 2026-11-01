@@ -1,4 +1,4 @@
-.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures devkit-detection-fixtures ingest ingest-trainval samples m1 bench bench-plot mine detect-index detect-overfit detect detect-plot budget
+.PHONY: setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures devkit-detection-fixtures ingest ingest-trainval samples m1 bench bench-plot mine detect-index detect-overfit detect detect-plot budget viewer
 
 # .env feeds make targets too (dbt reads DUCKDB_PATH from the environment)
 -include .env
@@ -109,3 +109,7 @@ detect-plot: ## M5: per-class AP of the three heads chart in docs/results
 
 budget: ## M5: the 150-scene labeling-budget experiment, ~11 h (scripts/budget_experiment.sh)
 	scripts/budget_experiment.sh $(DATA_OUT)/budget
+
+PORT ?= 8765
+viewer: ## browse docs, data, keyframes (lidar + cameras), runs and search: http://localhost:$(PORT)
+	uv run python -m viewer.server --port $(PORT)

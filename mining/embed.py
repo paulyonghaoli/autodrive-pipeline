@@ -13,6 +13,7 @@ skipped and counted; re-running adds only missing (sample, camera) pairs.
 """
 
 import argparse
+import functools
 import os
 import threading
 import time
@@ -131,11 +132,17 @@ def main(argv=None) -> None:
     print(f"done: {n} images in {time.perf_counter() - t0:.0f} s -> {out}")
 
 
-def text_embedding(queries: list[str]) -> np.ndarray:
-    """Unit-norm CLIP text embeddings, for search (mining.search)."""
+@functools.cache
+def _text_model():
+    """Loaded once per process: the viewer's search box calls text_embedding per query."""
     import open_clip
     model, _, _ = open_clip.create_model_and_transforms(MODEL, pretrained=PRETRAINED)
-    tok = open_clip.get_tokenizer(MODEL)
+    return model, open_clip.get_tokenizer(MODEL)
+
+
+def text_embedding(queries: list[str]) -> np.ndarray:
+    """Unit-norm CLIP text embeddings, for search (mining.search)."""
+    model, tok = _text_model()
     with torch.no_grad():
         e = model.encode_text(tok(queries)).float()
     return F.normalize(e, dim=1).numpy()

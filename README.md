@@ -53,6 +53,8 @@ loader benchmark        │     train the pillar detector (plain PyTorch)
 
 Dagster runs the ingest assets (dlt, dbt, sync, samples, detection index); training, search and the benchmark are CLIs ([Reproduce](#reproduce)).
 
+**Learning from this repo:** [docs/START_HERE.md](docs/START_HERE.md) is a staged path through the docs and code, in the order it was built. `make viewer` opens a local browser for all of it: the docs, the DuckDB tables, any keyframe's lidar and six cameras with boxes projected, time sync, every detector run's hits and misses, and CLIP search.
+
 - Plan: [docs/PLAN.md](docs/PLAN.md)
 - Setup (WSL2): [docs/SETUP.md](docs/SETUP.md)
 - Reading guide: [docs/READING.md](docs/READING.md)
@@ -152,6 +154,8 @@ make mine                   # CLIP-embed 205k keyframe images (~10 min), the sea
 make detect STRIDE=split RUN=tv-baseline-700-split   # 700 scenes, 20 epochs (~3 h); slices, gallery
 make budget                 # the 150-scene labeling-budget experiment, ~11 h
 make detect-plot            # the per-class AP chart
+
+make viewer                 # http://localhost:8765, for whichever dataset .env points at
 ```
 Timings: on an RTX 3060 laptop under WSL2 (~7 GB VM), `make ingest` (mini) takes ≈ 80 s, most of it the dlt load; the first `make samples` ≈ 5 min, a re-run that reuses everything ≈ 30 s. M3–M5 timings are from the RTX 5090 Laptop.
 
@@ -164,6 +168,7 @@ Timings: on an RTX 3060 laptop under WSL2 (~7 GB VM), `make ingest` (mini) takes
 | `bench/` | Data-loader benchmark harness, configs, results (M2) |
 | `mining/` | Scenario features, embeddings, search, sampling (M4) |
 | `detect/` | Pillar detector, training, our nuScenes detection metric, scene selection, paired bootstrap, failure gallery (M5) |
+| `viewer/` | Local, read-only browser for docs, data, keyframes, runs and search (`make viewer`) |
 | `scripts/` | Environment check, S3 init, devkit fixtures, trainval download/extract, the budget experiment |
 | `labs/` | Tutorial lab code (e.g. the naive DataLoader baseline) |
 | `docs/results/` | Generated reports, one per pipeline stage |
