@@ -4,7 +4,7 @@ A multi-sensor autonomous-driving data pipeline on full nuScenes (850 scenes, 2.
 
 Dagster orchestrates dlt → DuckDB → dbt for metadata, plain Python for the binary data, Parquet / WebDataset / Lance on local disk and S3 for training data, CLIP for search, and a CenterPoint-style pillar detector in plain PyTorch. One laptop: RTX 5090 Laptop GPU (24 GB), 32 GB WSL2 VM.
 
-**Status:** M1–M6 done (branch `m3-full-nuscenes-detector`). Best detector: 0.431 mAP / 0.542 NDS on nuScenes val. Plan and history: [docs/PLAN.md](docs/PLAN.md).
+**Status:** M1–M6 done. Best detector: 0.431 mAP / 0.542 NDS on nuScenes val. Plan and history: [docs/PLAN.md](docs/PLAN.md).
 
 ## Headline results
 
