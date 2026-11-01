@@ -142,3 +142,8 @@ seed and schedule. Mini overfit check: pedestrian 0.93, construction vehicle 1.0
     a class at AP 0.05–0.08, or something about the shared stages).
 21. **mAP 0.413–0.428** (stride 2: 0.418): the vehicle gains and losses roughly cancel.
     Throughput 45–52 samples/s (two necks and heads), 2.9–3.3 h.
+
+Scored in [m5_split_heads.md](../results/m5_split_heads.md): 19 right (pedestrian 0.719);
+20 wrong (construction vehicle 0.061, just above the "hypothesis wrong" line; truck and bus
+kept their stride-2 values; far cars did recover); 21 right on throughput and time, mAP
+0.431 above the range, driven by an unpredicted +6.8 on motorcycle.

@@ -4,7 +4,7 @@ A multi-sensor autonomous-driving data pipeline on full nuScenes (850 scenes, 2.
 
 Dagster orchestrates dlt → DuckDB → dbt for metadata, plain Python for the binary data, Parquet / WebDataset / Lance on local disk and S3 for training data, CLIP for search, and a CenterPoint-style pillar detector in plain PyTorch. One laptop: RTX 5090 Laptop GPU (24 GB), 32 GB WSL2 VM.
 
-**Status:** M1–M6 done (branch `m3-full-nuscenes-detector`). Best detector: 0.418 mAP / 0.532 NDS on nuScenes val. Plan and history: [docs/PLAN.md](docs/PLAN.md).
+**Status:** M1–M6 done (branch `m3-full-nuscenes-detector`). Best detector: 0.431 mAP / 0.542 NDS on nuScenes val. Plan and history: [docs/PLAN.md](docs/PLAN.md).
 
 ## Headline results
 
@@ -16,7 +16,7 @@ Every number links to the report that produced it. Predictions were written down
 | How do you sync 6 cameras and 5 radars to a spinning lidar? | Not by nearest timestamp (75% agreement with nuScenes' own pairing on the front cameras). The lidar triggers each camera at a fixed offset; matching at that offset gives **100% agreement, p95 2.2 ms over all 850 logs** | [m1_sync.md](docs/results/m1_sync.md), [m3_ingest_trainval.md](docs/results/m3_ingest_trainval.md) |
 | Can you find "pedestrians crossing at night" (2.2% of frames)? | CLIP alone p@20 0.90, structured features 0.25, **hybrid 1.00 [0.84, 1.00]** | [m4_search_trainval.md](docs/results/m4_search_trainval.md) |
 | With a budget of 150 labeled scenes, does choosing beat random? | CLIP-mined scenes: **motorcycle AP +3.2 [+0.7, +6.0]** at equal mAP. Model-uncertainty scenes: **mAP +1.4 [+0.5, +2.3]**, from traffic cones nobody asked for. Bicycles: no strategy helped | [m5_budget_experiment.md](docs/results/m5_budget_experiment.md) |
-| Why was pedestrian AP low, and what fixed it? | A failure gallery showed pedestrians lost in groups: two people in one 0.8 m heatmap cell. 0.4 m cells: **pedestrian AP 0.539 → 0.709 (+16.9 [+14.2, +19.8])**, mAP 0.384 → 0.418. No amount of mined crowd data would have fixed a resolution limit | [m5_failure_gallery.md](docs/results/m5_failure_gallery.md), [m5_stride2.md](docs/results/m5_stride2.md) |
+| Why was pedestrian AP low, and what fixed it? | A failure gallery showed pedestrians lost in groups: two people in one 0.8 m heatmap cell. 0.4 m cells: **pedestrian AP 0.539 → 0.709 (+16.9 [+14.2, +19.8])**. Then split heads, 0.4 m for small classes and 0.8 m for vehicles: **mAP 0.384 → 0.431, NDS 0.514 → 0.542**. No amount of mined crowd data would have fixed a resolution limit | [m5_failure_gallery.md](docs/results/m5_failure_gallery.md), [m5_stride2.md](docs/results/m5_stride2.md), [m5_split_heads.md](docs/results/m5_split_heads.md) |
 
 Intervals are 95% scene bootstraps (val scenes resampled; keyframes within a scene are correlated), paired where two models are compared. That needs a metric cheap enough to run 1,000 times, so the nuScenes detection metric is reimplemented ([detect/metric.py](detect/metric.py)) and tested against the devkit to 1e-6.
 
@@ -125,12 +125,14 @@ Full nuScenes trainval: 850 scenes, 2.6M sensor captures, 1.13M scored boxes. Pi
 | 150-scene budget: model-uncertainty vs random | mAP +1.4 [+0.5, +2.3], almost all from traffic cones (+11.9 AP) | [m5_budget_experiment.md](docs/results/m5_budget_experiment.md) |
 | Failure gallery: why pedestrian AP is low | pedestrians within 1 m of another found 37% of the time vs 78% beyond 2 m: two people share or neighbour one 0.8 m output cell | [m5_failure_gallery.md](docs/results/m5_failure_gallery.md) |
 | The fix: 0.4 m heatmap cells (stride 2) | pedestrian AP 0.539 → 0.709 (+16.9 [+14.2, +19.8]), mAP 0.384 → 0.418, NDS 0.532; construction vehicle −3.2 | [m5_stride2.md](docs/results/m5_stride2.md) |
+| Split heads: 0.4 m for small classes, 0.8 m for vehicles | **mAP 0.431, NDS 0.542** (+1.3 [+0.5, +2.1] over stride 2); pedestrian 0.719, motorcycle +6.8, far-car recall back to stride 4's; construction vehicles not recovered (0.061) | [m5_split_heads.md](docs/results/m5_split_heads.md) |
 
 ### What was learned
 - **Text queries find what you ask for; uncertainty finds what you didn't.** CLIP mining bought 53% more motorcycles and construction vehicles than random from images alone. The round-0 model's uncertainty bought 2.8× the traffic cones nobody had asked about, and won overall.
 - **Choosing scenes for one class takes them from another.** Each strategy cost 1–2 AP on cars or pedestrians.
 - **Separate intervals overlapping isn't a test.** Both runs see the same hard val scenes; a paired scene bootstrap is what separates a 3-point difference from noise. The pre-registered rule used overlap and failed; both readings are reported.
 - **Look at the failures before buying data.** The gallery showed the pedestrian deficit is a resolution limit (0.8 m heatmap cells), which no mined crowd scenes could fix; a 0.4 m head then raised pedestrian AP by 17 points and mAP by 3.4.
+- **A hypothesis can fail while the change still wins.** Split heads were meant to bring construction vehicles back on 0.8 m cells; they didn't (0.061), but cars recovered their far range and motorcycles gained 6.8 AP, for the best mAP (0.431). Both are reported.
 - **Some classes don't respond to selection at this budget.** Bicycles and construction vehicles stayed near AP 0 for every strategy (the 700-scene ceiling reaches only 0.07–0.08 without copy-paste augmentation).
 
 ## Reproduce
@@ -147,7 +149,7 @@ make bench-plot             # the GPU-utilization chart
 # M3–M5 on full trainval: download and extract (docs/SETUP.md 6b), point .env at trainval
 make ingest-trainval        # 850 scenes: dlt → dbt (+ tests) → sync → detection index, ~25 min
 make mine                   # CLIP-embed 205k keyframe images (~10 min), the search table
-make detect STRIDE=2 RUN=tv-baseline-700-s2   # 700 scenes, 20 epochs (~2.7 h); slices, gallery
+make detect STRIDE=split RUN=tv-baseline-700-split   # 700 scenes, 20 epochs (~3 h); slices, gallery
 make budget                 # the 150-scene labeling-budget experiment, ~11 h
 make detect-plot            # the per-class AP chart
 ```
