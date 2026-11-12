@@ -1,5 +1,14 @@
 # autodrive-pipeline
 
+## In 30 seconds
+
+- **What it is:** a data pipeline and data-engine experiment on real, public self-driving data ([nuScenes](https://www.nuscenes.org): 850 scenes of lidar, radar and six cameras), built and run by one person on one laptop.
+- **Three results:**
+  1. **Data loading:** the storage format didn't matter; JPEG decode did. Parquet, WebDataset and Lance all tied at 56 samples/s. Decoding on the GPU instead took six-camera training to 142–150 samples/s (2.7×), and the GPU's wait for data fell from 42% to 1–3% of the time.
+  2. **Sensor sync:** nearest-timestamp matching agrees with nuScenes' own camera–lidar pairing only 75% of the time on the front cameras. The lidar triggers each camera at a fixed offset; matching at that offset gives 100%.
+  3. **Fixing a model through its failures:** a failure gallery showed the lidar detector losing pedestrians in groups, a resolution limit that more data couldn't fix. Finer output cells raised pedestrian AP from 0.54 to 0.71; the best detector reaches 0.431 mAP / 0.542 NDS on nuScenes val.
+- **What's real and what isn't:** real public driving data, not production data. No fleet, no cluster: one laptop GPU. The detector and the metric are my own (the metric is tested against the official devkit). The detector is a sane baseline below published models (CenterPoint with pillars reports about 0.50 mAP), and most comparisons rest on one or two training seeds. Every number below links to the file that produced it, and predictions were written down before each experiment, misses included.
+
 A multi-sensor autonomous-driving data pipeline on full nuScenes (850 scenes, 2.6M sensor captures), built to answer data questions with numbers: what starves a training GPU, how to sync sensors that trigger each other, how to find rare scenarios in 205k camera frames, and whether choosing which scenes to label beats choosing at random, measured on a real 3D lidar detector trained through the pipeline.
 
 Dagster orchestrates dlt → DuckDB → dbt for metadata, plain Python for the binary data, Parquet / WebDataset / Lance on local disk and S3 for training data, CLIP for search, and a CenterPoint-style pillar detector in plain PyTorch. One laptop: RTX 5090 Laptop GPU (24 GB), 32 GB WSL2 VM.
