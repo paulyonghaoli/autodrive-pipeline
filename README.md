@@ -174,7 +174,21 @@ Timings: on an RTX 3060 laptop under WSL2 (~7 GB VM), `make ingest` (mini) takes
 | `docs/results/` | Generated reports, one per pipeline stage |
 
 ## Data
-Uses [nuScenes](https://www.nuscenes.org) (CC BY-NC-SA 4.0): mini for M1–M2 and tests, full trainval from M3. Neither is included. Download it yourself and set `NUSCENES_ROOT` in `.env`. Derived data (samples, QA images, fixtures) is written to `DATA_OUT`, outside the repo.
+Uses [nuScenes](https://www.nuscenes.org) by Motional: mini for M1–M2 and tests, full trainval from M3. Neither is included. Register at nuscenes.org, accept the [Terms of Use](https://www.nuscenes.org/terms-of-use) (CC BY-NC-SA 4.0 plus Motional's dataset terms, non-commercial), download it yourself and set `NUSCENES_ROOT` in `.env`. Derived data (samples, QA images, fixtures) is written to `DATA_OUT`, outside the repo.
+
+**Attribution.** This is an independent, non-commercial project, not affiliated with or endorsed by Motional. The camera images in `docs/results/gallery*/` are nuScenes images with boxes and plots drawn over them (modified); they are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), not under the code's license. Result tables and charts derived from nuScenes are likewise subject to the nuScenes terms. If you use the dataset, cite:
+
+```bibtex
+@inproceedings{caesar2020nuscenes,
+  title     = {nuScenes: A Multimodal Dataset for Autonomous Driving},
+  author    = {Caesar, Holger and Bankiti, Varun and Lang, Alex H. and Vora, Sourabh and
+               Liong, Venice Erin and Xu, Qiang and Krishnan, Anush and Pan, Yu and
+               Baldan, Giancarlo and Beijbom, Oscar},
+  booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  pages     = {11621--11631},
+  year      = {2020}
+}
+```
 
 Disk, as of 2026-10-31 (WSL disk):
 
