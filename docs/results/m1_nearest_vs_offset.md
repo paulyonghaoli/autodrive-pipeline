@@ -15,6 +15,7 @@ CAM_FRONT, nearest timestamp, per scene: 850 scenes, 87 below 50% agreement, wor
 
 ## nuScenes-mini (`autodrive.duckdb`)
 
+| camera | keyframes | nearest timestamp | at trigger offset |
 |---|---|---|---|
 | CAM_FRONT_LEFT | 404 | 0.750 | 1.0000 |
 | CAM_FRONT | 404 | 0.750 | 1.0000 |
