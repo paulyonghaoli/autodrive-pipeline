@@ -65,7 +65,8 @@ def paired(a: list[Evaluation], b: list[Evaluation], scene: np.ndarray, keys: li
             reps[k].append(v)
     return {k: {"diff": float(point[k]), "lo": float(np.percentile(reps[k], 2.5)),
                 "hi": float(np.percentile(reps[k], 97.5)),
-                "p_le_0": float(np.mean(np.array(reps[k]) <= 0))} for k in keys}
+                "p_le_0": float(np.mean(np.array(reps[k]) <= 0)),
+                "sd": float(np.std(reps[k]))} for k in keys}
 
 
 def main(argv=None) -> None:
