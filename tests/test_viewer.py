@@ -2,6 +2,7 @@
 which files it agrees to serve."""
 
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -22,7 +23,14 @@ def test_repo_file_serves_docs_and_code_but_never_secrets_or_outside_the_repo():
             server.repo_file(bad)
 
 
-@pytest.mark.skipif(not os.environ.get("DUCKDB_PATH"), reason="needs the mini DuckDB")
+def _have_index() -> bool:
+    from detect.index import index_path
+
+    db = os.environ.get("DUCKDB_PATH")
+    return bool(db) and Path(db).exists() and index_path(db).exists()
+
+
+@pytest.mark.skipif(not _have_index(), reason="needs the DuckDB and `make detect-index`")
 def test_camera_matrix_projects_like_the_gallery():
     """P = K [R|t] must put a box centre on the same pixel as detect.gallery's
     to_cam -> K chain (M1's ego-motion-compensated transform)."""
