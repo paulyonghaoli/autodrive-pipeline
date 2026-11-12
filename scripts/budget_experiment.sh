@@ -2,7 +2,7 @@
 # M5's labeling-budget experiment (docs/results/m5_budget_experiment.md), end to end:
 # round 0 (75 random train scenes), then 75 more chosen three ways (random, CLIP-mined,
 # round-0 uncertainty), each 150-scene set trained from scratch with seeds 0 and 1 for the
-# same 12,000 steps, then the paired comparisons. About 11 h on an RTX 5090 Laptop.
+# same 12,000 steps, then the paired comparisons. About 1.5 h (8 training runs of ~11 min) on an RTX 5090 Laptop.
 #
 #   scripts/budget_experiment.sh [OUT_DIR]     # run from a directory whose .env is trainval
 #

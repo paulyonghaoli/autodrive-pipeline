@@ -8,7 +8,7 @@ before each run: [m5_predictions.md](../notes/m5_predictions.md).
 
 ## The ceiling: all 700 train scenes
 
-20 epochs (140,660 steps, batch 4), 1 h 57 min on the RTX 5090 Laptop at 80 samples/s with
+20 epochs (140,640 steps, batch 4), 1 h 57 min on the RTX 5090 Laptop at 80 samples/s with
 1% data wait: loading 10 lidar sweeps per sample from disk never starved the GPU.
 
 | | AP [95% CI] |
@@ -22,8 +22,9 @@ before each run: [m5_predictions.md](../notes/m5_predictions.md).
 | night scenes (mAP over the 7 classes present) | 0.330 [0.245, 0.415] |
 | rain scenes (mAP, all 10 present) | 0.413 [0.341, 0.456] |
 
-For scale: published CenterPoint-pillar models with copy-paste augmentation and longer
-schedules reach about 0.50 mAP / 0.60 NDS, and PointPillars about 0.30 / 0.45. This model has
+For scale: the published CenterPoint-pillar model, with copy-paste augmentation on the same
+20-epoch schedule, reaches about 0.50 mAP / 0.60 NDS on val, and the 2019 PointPillars baseline
+about 0.29 / 0.45 (re-trained PointPillars in later papers reaches ~0.52 / 0.61). This model has
 no copy-paste augmentation, and it shows on the rare classes.
 
 **Where pedestrians lose:** AP at the 0.5 / 1 / 2 / 4 m match thresholds is 0.509 / 0.524 /
