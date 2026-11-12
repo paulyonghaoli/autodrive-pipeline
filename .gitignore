@@ -39,3 +39,4 @@ ingest/dbt/dbt_packages/
 
 # dbt per-user state
 ingest/dbt/.user.yml
+docs/notes/*.ipynb
