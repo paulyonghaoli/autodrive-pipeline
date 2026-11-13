@@ -40,3 +40,9 @@ ingest/dbt/dbt_packages/
 # dbt per-user state
 ingest/dbt/.user.yml
 docs/notes/*.ipynb
+
+# LaTeX build files (docs/report)
+docs/report/*.log
+docs/report/*.blg
+docs/report/*.aux
+docs/report/*.bbl

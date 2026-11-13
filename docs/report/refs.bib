@@ -1,0 +1,404 @@
+% refs.bib -- nuScenes data pipeline technical report
+% Every field below was taken from the source listed for that key in verification.md
+% (checked 2026-11-12). Fields that could not be confirmed were left out rather than guessed.
+
+% ---------------------------------------------------------------------------
+% Datasets and detectors
+% ---------------------------------------------------------------------------
+
+@inproceedings{caesar2020nuscenes,
+  author    = {Caesar, Holger and Bankiti, Varun and Lang, Alex H. and Vora, Sourabh and Liong, Venice Erin and Xu, Qiang and Krishnan, Anush and Pan, Yu and Baldan, Giancarlo and Beijbom, Oscar},
+  title     = {{nuScenes}: A Multimodal Dataset for Autonomous Driving},
+  booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  month     = jun,
+  year      = {2020},
+  pages     = {11621--11631},
+  url       = {https://openaccess.thecvf.com/content_CVPR_2020/html/Caesar_nuScenes_A_Multimodal_Dataset_for_Autonomous_Driving_CVPR_2020_paper.html}
+}
+
+@inproceedings{sun2020waymo,
+  author    = {Sun, Pei and Kretzschmar, Henrik and Dotiwalla, Xerxes and Chouard, Aurelien and Patnaik, Vijaysai and Tsui, Paul and Guo, James and Zhou, Yin and Chai, Yuning and Caine, Benjamin and Vasudevan, Vijay and Han, Wei and Ngiam, Jiquan and Zhao, Hang and Timofeev, Aleksei and Ettinger, Scott and Krivokon, Maxim and Gao, Amy and Joshi, Aditya and Zhang, Yu and Shlens, Jonathon and Chen, Zhifeng and Anguelov, Dragomir},
+  title     = {Scalability in Perception for Autonomous Driving: {Waymo} Open Dataset},
+  booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  month     = jun,
+  year      = {2020},
+  pages     = {2446--2454},
+  url       = {https://openaccess.thecvf.com/content_CVPR_2020/html/Sun_Scalability_in_Perception_for_Autonomous_Driving_Waymo_Open_Dataset_CVPR_2020_paper.html}
+}
+
+@inproceedings{lang2019pointpillars,
+  author    = {Lang, Alex H. and Vora, Sourabh and Caesar, Holger and Zhou, Lubing and Yang, Jiong and Beijbom, Oscar},
+  title     = {{PointPillars}: Fast Encoders for Object Detection From Point Clouds},
+  booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  month     = jun,
+  year      = {2019},
+  pages     = {12697--12705},
+  url       = {https://openaccess.thecvf.com/content_CVPR_2019/html/Lang_PointPillars_Fast_Encoders_for_Object_Detection_From_Point_Clouds_CVPR_2019_paper.html}
+}
+
+@inproceedings{yin2021centerpoint,
+  author    = {Yin, Tianwei and Zhou, Xingyi and Kr{\"a}henb{\"u}hl, Philipp},
+  title     = {Center-Based {3D} Object Detection and Tracking},
+  booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  month     = jun,
+  year      = {2021},
+  pages     = {11784--11793},
+  url       = {https://openaccess.thecvf.com/content/CVPR2021/html/Yin_Center-Based_3D_Object_Detection_and_Tracking_CVPR_2021_paper.html}
+}
+
+@misc{huang2021bevdet,
+  author        = {Huang, Junjie and Huang, Guan and Zhu, Zheng and Ye, Yun and Du, Dalong},
+  title         = {{BEVDet}: High-performance Multi-camera {3D} Object Detection in Bird-Eye-View},
+  year          = {2021},
+  eprint        = {2112.11790},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  howpublished  = {arXiv preprint arXiv:2112.11790},
+  url           = {https://arxiv.org/abs/2112.11790}
+}
+
+@misc{zhu2019cbgs,
+  author        = {Zhu, Benjin and Jiang, Zhengkai and Zhou, Xiangxin and Li, Zeming and Yu, Gang},
+  title         = {Class-balanced Grouping and Sampling for Point Cloud {3D} Object Detection},
+  year          = {2019},
+  eprint        = {1908.09492},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  howpublished  = {arXiv preprint arXiv:1908.09492},
+  note          = {Technical report},
+  url           = {https://arxiv.org/abs/1908.09492}
+}
+
+@article{yan2018second,
+  author  = {Yan, Yan and Mao, Yuxing and Li, Bo},
+  title   = {{SECOND}: Sparsely Embedded Convolutional Detection},
+  journal = {Sensors},
+  volume  = {18},
+  number  = {10},
+  pages   = {3337},
+  year    = {2018},
+  doi     = {10.3390/s18103337},
+  note    = {Article number 3337}
+}
+
+% ---------------------------------------------------------------------------
+% Vision-language / scenario search
+% ---------------------------------------------------------------------------
+
+@inproceedings{radford2021clip,
+  author    = {Radford, Alec and Kim, Jong Wook and Hallacy, Chris and Ramesh, Aditya and Goh, Gabriel and Agarwal, Sandhini and Sastry, Girish and Askell, Amanda and Mishkin, Pamela and Clark, Jack and Krueger, Gretchen and Sutskever, Ilya},
+  title     = {Learning Transferable Visual Models From Natural Language Supervision},
+  booktitle = {Proceedings of the 38th International Conference on Machine Learning},
+  series    = {Proceedings of Machine Learning Research},
+  volume    = {139},
+  editor    = {Meila, Marina and Zhang, Tong},
+  publisher = {PMLR},
+  year      = {2021},
+  pages     = {8748--8763},
+  url       = {https://proceedings.mlr.press/v139/radford21a.html}
+}
+
+@misc{tang2024bevtsr,
+  author        = {Tang, Tao and Wei, Dafeng and Jia, Zhengyu and Gao, Tian and Cai, Changwei and Hou, Chengkai and Jia, Peng and Zhan, Kun and Sun, Haiyang and Fan, Jingchen and Zhao, Yixing and Liu, Fu and Liang, Xiaodan and Lang, Xianpeng and Wang, Yang},
+  title         = {{BEV-TSR}: Text-Scene Retrieval in {BEV} Space for Autonomous Driving},
+  year          = {2024},
+  eprint        = {2401.01065},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  howpublished  = {arXiv preprint arXiv:2401.01065},
+  note          = {Version 1 was titled ``{BEV-CLIP}: Multi-modal {BEV} Retrieval Methodology for Complex Scene in Autonomous Driving''},
+  url           = {https://arxiv.org/abs/2401.01065}
+}
+
+@misc{elhenawy2025clipscene,
+  author        = {Elhenawy, Mohammed and Ashqar, Huthaifa I. and Rakotonirainy, Andry and Alhadidi, Taqwa I. and Jaber, Ahmed and Abu Tami, Mohammad},
+  title         = {Vision-Language Models for Autonomous Driving: {CLIP}-Based Dynamic Scene Understanding},
+  year          = {2025},
+  eprint        = {2501.05566},
+  archivePrefix = {arXiv},
+  howpublished  = {arXiv preprint arXiv:2501.05566},
+  url           = {https://arxiv.org/abs/2501.05566}
+}
+
+% ---------------------------------------------------------------------------
+% Data loading and I/O
+% ---------------------------------------------------------------------------
+
+@inproceedings{aizman2019hpio,
+  author    = {Aizman, Alex and Maltby, Gavin and Breuel, Thomas},
+  title     = {High Performance {I/O} For Large Scale Deep Learning},
+  booktitle = {2019 IEEE International Conference on Big Data (Big Data)},
+  publisher = {IEEE},
+  year      = {2019},
+  month     = dec,
+  pages     = {5965--5967},
+  doi       = {10.1109/BigData47090.2019.9005703}
+}
+
+@article{mohan2021datastalls,
+  author  = {Mohan, Jayashree and Phanishayee, Amar and Raniwala, Ashish and Chidambaram, Vijay},
+  title   = {Analyzing and Mitigating Data Stalls in {DNN} Training},
+  journal = {Proceedings of the VLDB Endowment},
+  volume  = {14},
+  number  = {5},
+  pages   = {771--784},
+  year    = {2021},
+  doi     = {10.14778/3446095.3446100}
+}
+
+@article{murray2021tfdata,
+  author  = {Murray, Derek G. and {\v{S}}im{\v{s}}a, Ji{\v{r}}{\'\i} and Klimovic, Ana and Indyk, Ihor},
+  title   = {tf.data: A Machine Learning Data Processing Framework},
+  journal = {Proceedings of the VLDB Endowment},
+  volume  = {14},
+  number  = {12},
+  pages   = {2945--2958},
+  year    = {2021},
+  doi     = {10.14778/3476311.3476374}
+}
+
+@inproceedings{leclerc2023ffcv,
+  author    = {Leclerc, Guillaume and Ilyas, Andrew and Engstrom, Logan and Park, Sung Min and Salman, Hadi and M{\k{a}}dry, Aleksander},
+  title     = {{FFCV}: Accelerating Training by Removing Data Bottlenecks},
+  booktitle = {Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)},
+  month     = jun,
+  year      = {2023},
+  pages     = {12011--12020},
+  url       = {https://openaccess.thecvf.com/content/CVPR2023/html/Leclerc_FFCV_Accelerating_Training_by_Removing_Data_Bottlenecks_CVPR_2023_paper.html}
+}
+
+@inproceedings{pytorch,
+  author    = {Paszke, Adam and Gross, Sam and Massa, Francisco and Lerer, Adam and Bradbury, James and Chanan, Gregory and Killeen, Trevor and Lin, Zeming and Gimelshein, Natalia and Antiga, Luca and Desmaison, Alban and Kopf, Andreas and Yang, Edward and DeVito, Zachary and Raison, Martin and Tejani, Alykhan and Chilamkurthy, Sasank and Steiner, Benoit and Fang, Lu and Bai, Junjie and Chintala, Soumith},
+  title     = {{PyTorch}: An Imperative Style, High-Performance Deep Learning Library},
+  booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {32},
+  publisher = {Curran Associates, Inc.},
+  year      = {2019},
+  url       = {https://proceedings.neurips.cc/paper/2019/hash/bdbca288fee7f92f2bfa9f7012727740-Abstract.html}
+}
+
+@inproceedings{duckdb,
+  author    = {Raasveldt, Mark and M{\"u}hleisen, Hannes},
+  title     = {{DuckDB}: An Embeddable Analytical Database},
+  booktitle = {Proceedings of the 2019 International Conference on Management of Data},
+  publisher = {ACM},
+  year      = {2019},
+  pages     = {1981--1984},
+  doi       = {10.1145/3299869.3320212},
+  note      = {Software: \url{https://duckdb.org/}, accessed 2026-11-12}
+}
+
+@misc{lance_paper,
+  author        = {Pace, Weston and She, Chang and Xu, Lei and Jones, Will and Lockett, Albert and Wang, Jun and Shah, Raunak},
+  title         = {Lance: Efficient Random Access in Columnar Storage through Adaptive Structural Encodings},
+  year          = {2025},
+  eprint        = {2504.15247},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.DB},
+  howpublished  = {arXiv preprint arXiv:2504.15247},
+  url           = {https://arxiv.org/abs/2504.15247}
+}
+
+% ---------------------------------------------------------------------------
+% Software and documentation
+% ---------------------------------------------------------------------------
+
+@misc{nvjpeg,
+  author       = {{NVIDIA Corporation}},
+  title        = {{nvJPEG} Documentation},
+  url          = {https://docs.nvidia.com/cuda/nvjpeg/index.html},
+  note         = {Accessed 2026-11-12; nvJPEG 13.5 documentation as of November 2026}
+}
+
+@misc{dali,
+  author       = {{NVIDIA Corporation}},
+  title        = {{NVIDIA} {DALI} Documentation},
+  url          = {https://docs.nvidia.com/deeplearning/dali/user-guide/docs/index.html},
+  note         = {Accessed 2026-11-12; as of November 2026. Source: \url{https://github.com/NVIDIA/DALI}}
+}
+
+@misc{webdataset,
+  title        = {{WebDataset}: A high-performance {Python}-based {I/O} system for large (and small) deep learning problems},
+  url          = {https://github.com/webdataset/webdataset},
+  note         = {GitHub repository. Accessed 2026-11-12; as of November 2026}
+}
+
+@misc{lance,
+  title        = {Lance: The open lakehouse format for multimodal {AI}},
+  url          = {https://lance.org/},
+  note         = {Source: \url{https://github.com/lance-format/lance}. Accessed 2026-11-12; as of November 2026}
+}
+
+@misc{dagster,
+  title        = {Dagster Documentation},
+  url          = {https://dagster.io/docs},
+  note         = {Source: \url{https://github.com/dagster-io/dagster}. Accessed 2026-11-12; as of November 2026}
+}
+
+@misc{dlt,
+  author       = {{dltHub}},
+  title        = {dlt (data load tool) Documentation},
+  url          = {https://dlthub.com/docs/intro},
+  note         = {Source: \url{https://github.com/dlt-hub/dlt}. Accessed 2026-11-12; as of November 2026}
+}
+
+@misc{dbt,
+  author       = {{dbt Labs}},
+  title        = {dbt Developer Hub},
+  url          = {https://docs.getdbt.com/},
+  note         = {Source: \url{https://github.com/dbt-labs/dbt}. Accessed 2026-11-12; as of November 2026}
+}
+
+@misc{parquet,
+  author       = {{The Apache Software Foundation}},
+  title        = {Apache {Parquet} Documentation},
+  url          = {https://parquet.apache.org/docs/},
+  note         = {Accessed 2026-11-12; as of November 2026}
+}
+
+@misc{minio,
+  title        = {{MinIO}: High-performance, {S3}-compatible object store},
+  url          = {https://github.com/minio/minio},
+  note         = {GitHub repository, archived (read-only) as of November 2026. Vendor site: \url{https://www.min.io/}. Accessed 2026-11-12}
+}
+
+% ---------------------------------------------------------------------------
+% Data engine talks
+% ---------------------------------------------------------------------------
+
+@misc{tesla2021aiday,
+  author       = {{Tesla}},
+  title        = {Tesla {AI} Day 2021},
+  year         = {2021},
+  howpublished = {Video, YouTube (official Tesla channel)},
+  url          = {https://www.youtube.com/watch?v=j0z4FweCy4M},
+  note         = {Event held 19 August 2021. Accessed 2026-11-12}
+}
+
+@misc{karpathy2021cvprwad,
+  author       = {Karpathy, Andrej},
+  title        = {Keynote, {CVPR} 2021 Workshop on Autonomous Driving},
+  year         = {2021},
+  howpublished = {Video, YouTube (WAD at CVPR channel), ``[CVPR'21 WAD] Keynote - Andrej Karpathy, Tesla''},
+  url          = {https://www.youtube.com/watch?v=g6bOwQdCJrc},
+  note         = {Workshop held 20 June 2021. Accessed 2026-11-12}
+}
+
+% ---------------------------------------------------------------------------
+% Active learning
+% ---------------------------------------------------------------------------
+
+@inproceedings{lewis1994uncertainty,
+  author    = {Lewis, David D. and Gale, William A.},
+  title     = {A Sequential Algorithm for Training Text Classifiers},
+  booktitle = {{SIGIR} '94},
+  publisher = {Springer London},
+  year      = {1994},
+  pages     = {3--12},
+  doi       = {10.1007/978-1-4471-2099-5_1}
+}
+
+@techreport{settles2009survey,
+  author      = {Settles, Burr},
+  title       = {Active Learning Literature Survey},
+  institution = {University of Wisconsin--Madison Department of Computer Sciences},
+  type        = {Technical Report},
+  number      = {1648},
+  year        = {2009},
+  url         = {http://digital.library.wisc.edu/1793/60660}
+}
+
+@inproceedings{feng2019activelidar,
+  author    = {Feng, Di and Wei, Xiao and Rosenbaum, Lars and Maki, Atsuto and Dietmayer, Klaus},
+  title     = {Deep Active Learning for Efficient Training of a {LiDAR} {3D} Object Detector},
+  booktitle = {2019 IEEE Intelligent Vehicles Symposium (IV)},
+  publisher = {IEEE},
+  year      = {2019},
+  month     = jun,
+  pages     = {667--674},
+  doi       = {10.1109/IVS.2019.8814236}
+}
+
+@inproceedings{haussmann2020scalable,
+  author    = {Haussmann, Elmar and Fenzi, Michele and Chitta, Kashyap and Ivanecky, Jan and Xu, Hanson and Roy, Donna and Mittel, Akshita and Koumchatzky, Nicolas and Farabet, Clement and Alvarez, Jose M.},
+  title     = {Scalable Active Learning for Object Detection},
+  booktitle = {2020 IEEE Intelligent Vehicles Symposium (IV)},
+  publisher = {IEEE},
+  year      = {2020},
+  pages     = {1430--1435},
+  doi       = {10.1109/IV47402.2020.9304793}
+}
+
+% ---------------------------------------------------------------------------
+% Statistics
+% ---------------------------------------------------------------------------
+
+@article{wilson1927,
+  author  = {Wilson, Edwin B.},
+  title   = {Probable Inference, the Law of Succession, and Statistical Inference},
+  journal = {Journal of the American Statistical Association},
+  volume  = {22},
+  number  = {158},
+  pages   = {209--212},
+  year    = {1927},
+  doi     = {10.1080/01621459.1927.10502953}
+}
+
+@article{efron1979bootstrap,
+  author  = {Efron, B.},
+  title   = {Bootstrap Methods: Another Look at the Jackknife},
+  journal = {The Annals of Statistics},
+  volume  = {7},
+  number  = {1},
+  pages   = {1--26},
+  year    = {1979},
+  doi     = {10.1214/aos/1176344552}
+}
+
+@article{holm1979,
+  author  = {Holm, Sture},
+  title   = {A Simple Sequentially Rejective Multiple Test Procedure},
+  journal = {Scandinavian Journal of Statistics},
+  volume  = {6},
+  number  = {2},
+  pages   = {65--70},
+  year    = {1979},
+  url     = {https://www.jstor.org/stable/4615733}
+}
+
+@article{benjamini1995,
+  author  = {Benjamini, Yoav and Hochberg, Yosef},
+  title   = {Controlling the False Discovery Rate: A Practical and Powerful Approach to Multiple Testing},
+  journal = {Journal of the Royal Statistical Society Series B: Statistical Methodology},
+  volume  = {57},
+  number  = {1},
+  pages   = {289--300},
+  year    = {1995},
+  doi     = {10.1111/j.2517-6161.1995.tb02031.x}
+}
+
+@article{field2007clustered,
+  author  = {Field, C. A. and Welsh, A. H.},
+  title   = {Bootstrapping Clustered Data},
+  journal = {Journal of the Royal Statistical Society Series B: Statistical Methodology},
+  volume  = {69},
+  number  = {3},
+  pages   = {369--390},
+  year    = {2007},
+  doi     = {10.1111/j.1467-9868.2007.00593.x}
+}
+
+@book{davison1997bootstrap,
+  author    = {Davison, A. C. and Hinkley, D. V.},
+  title     = {Bootstrap Methods and their Application},
+  publisher = {Cambridge University Press},
+  year      = {1997},
+  doi       = {10.1017/CBO9780511802843}
+}
+
+@misc{centerpoint_repo,
+  author       = {Yin, Tianwei and Zhou, Xingyi and Kr{\"a}henb{\"u}hl, Philipp},
+  title        = {{CenterPoint}: official code and model zoo, {nuScenes} {PointPillars} configuration (\texttt{nusc\_centerpoint\_pp\_02voxel\_two\_pfn\_10sweep})},
+  note         = {Validation 50.3 mAP / 60.2 NDS; 20 epochs, ground-truth database sampling, six class-group heads. Accessed 2026-11-12},
+  year         = {2021}
+}

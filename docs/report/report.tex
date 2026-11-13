@@ -1,0 +1,788 @@
+% Technical report: autodrive-pipeline.
+% Build: `make report` (tectonic) -> docs/report/report.pdf.
+%
+% Number policy: every number below comes from a file in this repository, named in a
+% "% src:" comment on or next to the line. docs/results/* are the generated reports;
+% docs/report/report_numbers.md and docs/results/m5_budget_multiplicity.md were produced for
+% this report by the scripts named in them. No number is typed in from memory.
+\documentclass[10pt]{article}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,fit}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{0.35em}
+\newcommand{\ci}[2]{[$#1$,\,$#2$]}
+% Filled from docs/results/m5_budget_multiplicity.md
+\newcommand{\MultUncMap}{$p=0.0019$, rank 7 of 21, Holm threshold $0.0033$}
+\newcommand{\MultMoto}{$p=0.021$, rank 10, Holm threshold $0.0042$}
+
+\title{What one laptop can measure about driving data:\\
+sensor sync, data loading, scenario mining and a labeling budget on nuScenes}
+\author{Paul Li\\[2pt]\small Independent work.
+  Code and generated reports: \url{https://github.com/paulyonghaoli/autodrive-pipeline}}
+\date{November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+% src for every number: the sections below, which name their files.
+This report describes an engineering study, not a new method. One engineer on one laptop
+(RTX~5090 Laptop GPU) built a data pipeline for the public nuScenes dataset and used it to
+answer four questions with measurements. (1)~\emph{How should cameras be matched to the
+lidar?} Nearest-timestamp matching picks the camera frame nuScenes paired with the lidar
+sweep only 74.7--74.9\% of the time on the three front cameras. Matching at a fixed
+per-camera trigger offset gives 100\%. (2)~\emph{What starves a training GPU fed by six
+full-resolution cameras?} JPEG decoding does, not the storage format. Parquet, WebDataset
+and Lance all deliver 55--56 samples/s, with the GPU waiting for data 42\% of the time.
+Decoding on the GPU with nvJPEG, overlapped with the training step, gives 142--150
+samples/s (2.5--2.7$\times$). (3)~\emph{With 150 labeled scenes, does choosing which scenes
+to label beat choosing at random?} Choosing by model uncertainty raised mAP by 1.4 points
+\ci{+0.5}{+2.3}. Choosing by CLIP text queries raised motorcycle AP by 3.2 points, but that
+interval comes from an analysis chosen after the results, and the gain does not survive
+correction for the 21 comparisons made. (4)~\emph{What does failure analysis buy?} It traced
+low pedestrian AP to a resolution limit, two people in one 0.8\,m heatmap cell, which no
+amount of extra data could fix. Halving the cell size raised pedestrian AP from 0.539 to
+0.709, and split heads brought the detector to 0.431 mAP / 0.542 NDS on nuScenes val.
+Predictions were written before each experiment, misses are reported, and every interval is
+a scene-level bootstrap.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}
+
+Perception models for driving are trained on data that someone recorded, synchronized,
+stored, searched, selected and labeled. Each of those steps can quietly limit the model:
+a camera frame paired with the wrong lidar sweep, a loader that leaves the GPU waiting, a
+search that returns twenty near-identical frames, or a labeling budget spent on scenes the
+model has already learned. Large driving programs describe a ``data engine'' that closes
+this loop: find where the model fails, mine similar examples from the fleet, label them and
+retrain~\citep{tesla2021aiday,karpathy2021cvprwad}. The internals of those systems are not
+public.
+
+This report asks what part of that loop one engineer can measure on a public dataset and a
+single laptop. It uses nuScenes~\citep{caesar2020nuscenes}: 850 scenes of lidar, radar and
+six cameras, recorded in Boston and Singapore. Everything runs on one RTX~5090 Laptop GPU
+in a 32\,GB virtual machine. The contributions are findings, not methods:
+
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{Sync (\S\ref{sec:sync}).} Nearest-timestamp matching is the wrong rule for
+    nuScenes cameras, and the size of the error. A fixed per-camera trigger offset matches
+    nuScenes' own pairing on every keyframe of all 850 scenes. Even correctly synced frames
+    still need per-timestamp ego poses.
+  \item \textbf{Loading (\S\ref{sec:loading}).} A cold-cache benchmark at twice the VM's
+    memory shows that the storage format does not matter at this scale; JPEG decoding does.
+    It ranks the fixes by gain, and checks the best one against a real model.
+  \item \textbf{Search (\S\ref{sec:search}).} Combining CLIP with annotation filters beats
+    either alone on compound queries, measured with Wilson intervals against weak labels
+    whose limits are stated.
+  \item \textbf{Labeling budget (\S\ref{sec:budget}).} A pre-registered comparison of
+    random, text-mined and uncertainty-chosen scenes at a fixed budget, with paired
+    scene-bootstrap intervals. The pre-registered prediction failed, and the report says so.
+  \item \textbf{Failure analysis (\S\ref{sec:failures}).} The largest single gain in the
+    project came from a model change that failure analysis identified, not from more data.
+\end{itemize}
+
+The study is deliberately small: one dataset, one machine, short training schedules, and
+one or two seeds per configuration. Section~\ref{sec:limits} lists what that rules out.
+
+\paragraph{How the results were kept honest.} Before each experiment, its predictions were
+written down and committed to git, and they were scored against the results afterwards,
+misses included.\footnote{\texttt{docs/notes/m2\_predictions.md} and
+\texttt{docs/notes/m5\_predictions.md}. Predictions 13--15 (the failure analysis) were
+written before the analysis ran but committed together with its results; all others have a
+commit timestamp earlier than their results.}
+% src: git log of docs/notes/m5_predictions.md: 1275dd8 (2026-10-30 20:54) predictions 1-12, 4d1f440 (02:52) round 1,
+%      0a92606 (06:55) budget results; 9a7911b (09:03) gallery + predictions 13-18; 3688c17 (11:59) stride-2 results;
+%      338d1ab (17:15) split predictions; 899ff6f (20:45) split results. m2: e678eb0 (2026-10-27 19:13) before any run.
+Every interval in this report is a 95\% bootstrap over validation \emph{scenes}, not
+keyframes~\citep{efron1979bootstrap,field2007clustered}. Neighbouring keyframes in a scene
+are 0.5\,s apart and share their objects, weather and road. Resampling them independently
+would treat about 40 correlated views of one street as 40 independent
+observations,% src: 34,149 keyframes / 850 scenes = 40.2 (docs/results/m3_ingest_trainval.md)
+ and the intervals would come out too narrow. When two models are compared,
+the bootstrap is \emph{paired}: each replicate resamples the scenes once and scores both
+models on that same sample, so scene difficulty they share cancels out.
+
+% ===========================================================================
+\section{Setup}\label{sec:setup}
+
+\paragraph{Data.} nuScenes v1.0 trainval: 850 scenes of about 20\,s each, split by the
+official devkit into 700 training and 150 validation scenes. They contain 2,631,083 sensor
+captures, 34,149 annotated keyframes and 1,132,409 boxes in the ten detection classes; 383
+scenes are from Singapore and the rest from Boston.
+% src: docs/results/m3_ingest_trainval.md (scenes, captures, keyframes, scored boxes, Singapore)
+The validation split has 6,019 keyframes.
+% src: docs/results/m5_budget_experiment.md ("all 150 val scenes (6,019 keyframes)")
+The sensors are one spinning lidar at 20\,Hz, six cameras at 12\,Hz and five radars.
+nuScenes-mini (10 scenes, 31,206 captures, 404 keyframes) was used for development, tests
+and the loader benchmark.
+% src: docs/results/m3_ingest_trainval.md (mini column)
+
+\paragraph{Hardware.} One laptop: an NVIDIA RTX~5090 Laptop GPU (24\,GB), a WSL2 virtual
+machine with 31.3\,GB of memory and 16 CPUs, and an NVMe disk; PyTorch~2.14.1 with CUDA~13.0.
+% src: header of every docs/results/m2_*-rtx5090.md ("VM memory 31.3 GB ... 16 CPUs ... torch 2.14.1+cu130")
+An earlier laptop (RTX~3060, 8\,GB VM) ran the first loader benchmarks and the mini pipeline.
+Its results tell the same story at lower throughput and are not repeated here.
+% src: docs/results/m2_summary.md, Caveats; docs/results/m2_*-rtx3060.md
+
+\paragraph{Pipeline.} Figure~\ref{fig:pipeline} shows how the pieces fit together.
+Dagster~\citep{dagster} orchestrates the ingest. dlt~\citep{dlt} loads the nuScenes JSON
+tables into DuckDB~\citep{duckdb}. dbt~\citep{dbt} builds staging, intermediate and mart
+models on top, with 66 data tests (keys, relationships, accepted values).
+% src: docs/results/m3_ingest_trainval.md ("66 tests pass")
+A sync stage estimates each camera's trigger offset (\S\ref{sec:sync}). Binary data (lidar
+points and JPEGs) never pass through the database. Plain Python writes versioned training
+samples in the ego frame, three streaming formats for the loader benchmark
+(Parquet~\citep{parquet}, WebDataset~\citep{webdataset}, Lance~\citep{lance,lance_paper}),
+CLIP embeddings for search, and a detection index for training. A dataset version is a hash
+of the source metadata, the code, the sync contract and the configuration, so re-running
+with unchanged inputs reuses every scene. On full trainval, the dlt load takes 11\,min and
+peaks at 12.0\,GB of memory. The dbt models and tests take 11\,s, and time sync over all
+331,886 lidar sweeps takes 3\,min.
+% src: docs/results/m3_ingest_trainval.md (11 min 13 s, peak RSS 12.0 GB; 11 s; 3 min 2 s, 331,886 sweeps)
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=4mm and 5mm, font=\footnotesize,
+  box/.style={draw, rounded corners=2pt, align=center, inner sep=3pt, fill=#1},
+  box/.default=white,
+  arr/.style={-{Stealth[length=2mm]}, thick, draw=black!70}]
+\node[box=gray!10] (json) {nuScenes JSON\\(mini 10 / trainval 850 scenes)};
+\node[box, right=9mm of json] (duck) {DuckDB \texttt{raw.*}};
+\node[box, right=of duck] (dbt) {dbt: staging $\to$\\intermediate $\to$ marts\\(66 data tests)};
+\node[box, below=of dbt] (sync) {time sync:\\per-camera trigger offsets};
+\node[box=gray!10, left=12mm of sync] (bin) {lidar \texttt{.pcd.bin},\\camera \texttt{.jpg}};
+\node[box, below=9mm of bin, xshift=-14mm] (samples) {M1 samples\\(ego frame, content-hashed)};
+\node[box, below=of samples] (formats) {M2 Parquet / WebDataset /\\Lance, local disk + S3};
+\node[box=blue!6, below=of formats] (bench) {loader benchmark\\(GPU data wait)};
+\node[box, right=6mm of samples] (index) {M5 detection index\\(10 sweeps, ego-frame boxes)};
+\node[box, right=6mm of index] (clip) {M4 features + CLIP\\embeddings (Lance)};
+\node[box=blue!6, below=of clip] (search) {scenario search};
+\node[box, below=of index] (select) {choose scenes: random |\\CLIP-mined | uncertain};
+\node[box, below=of select] (train) {train pillar detector\\(plain PyTorch)};
+\node[box, below=of train] (metric) {our nuScenes metric,\\per-slice AP, scene bootstrap};
+\node[box=blue!6, right=6mm of metric] (gallery) {failure gallery:\\which boxes are missed};
+\draw[arr] (json) -- node[above]{dlt} (duck);
+\draw[arr] (duck) -- (dbt);
+\draw[arr] (dbt) -- (sync);
+\draw[arr] (sync.south) |- ++(0,-3mm) -| (samples.north);
+\draw[arr] (sync.south) |- ++(0,-3mm) -| (index.north);
+\draw[arr] (sync.south) |- ++(0,-3mm) -| (clip.north);
+\draw[arr] (bin) -- (samples);
+\draw[arr] (samples) -- (formats);
+\draw[arr] (formats) -- (bench);
+\draw[arr] (clip) -- (search);
+\draw[arr] (index) -- (select);
+\draw[arr] (search) |- (select);
+\draw[arr] (select) -- (train);
+\draw[arr] (train) -- (metric);
+\draw[arr] (metric) -- (gallery);
+\draw[arr, dashed] (gallery.north) |- node[pos=0.25, right, font=\scriptsize, align=left]{model change\\or new query} (train.east);
+\end{tikzpicture}
+\caption{The pipeline. Dagster runs the ingest assets (dlt, dbt, sync, samples, detection
+index). Training, search and the benchmark are command-line tools. Shaded boxes are where
+the measurements in \S\ref{sec:loading}--\ref{sec:failures} come from.}
+\label{fig:pipeline}
+\end{figure}
+
+\paragraph{Detector.} A CenterPoint-style~\citep{yin2021centerpoint} pillar
+detector~\citep{lang2019pointpillars}, written in plain PyTorch~\citep{pytorch}. The input
+is ten accumulated lidar sweeps in the ego frame, over a $\pm 51.2$\,m square with 0.2\,m
+pillars, giving a $512\times512$ bird's-eye-view (BEV) grid. A PointNet pillar encoder
+feeds a three-stage 2D backbone, whose outputs are upsampled to a common stride and
+concatenated. A single shared head predicts one center heatmap per class and the box
+regression. The output stride is 4 by default, so each heatmap cell is 0.8\,m.
+Augmentation is global flip, rotation and scaling, with no ground-truth copy-paste. The
+optimizer is AdamW with a one-cycle schedule at batch size 4.
+% src: detect/data.py (Grid: ranges, pillar 0.2, stride 4), detect/model.py, detect/train.py (AdamW, OneCycleLR, batch 4, 10 sweeps)
+Trained on all 700 training scenes for 20 epochs (140,640 steps), the detector reaches
+0.384 mAP and 0.514 NDS on val in 1\,h\,57\,min, at 80 samples/s with the GPU waiting for
+data 1\% of the time.
+% src: docs/results/m5_budget_experiment.md, "The ceiling"
+For scale, the authors' CenterPoint pillar model reaches 0.503 mAP / 0.602 NDS on val with
+the same 20-epoch schedule~\citep{centerpoint_repo}. Unlike ours, it uses ground-truth
+copy-paste augmentation~\citep{yan2018second} and six heads for groups of similar
+classes~\citep{zhu2019cbgs}. The PointPillars baseline published with nuScenes reaches
+0.289 mAP / 0.449 NDS on val~\citep[Table~3]{caesar2020nuscenes}.
+% src: verified 2026-11-12: CenterPoint configs/nusc/README.md (50.3 / 60.2) and the pp config (db_sampler, 6 tasks, total_epochs=20);
+%      nuScenes arXiv v5 Table 3 (10 sweeps, ImageNet pretraining: NDS 44.9, mAP 28.9). The repo's m5_budget_experiment.md gives "about 0.50 / 0.60" and "about 0.29 / 0.45".
+
+\paragraph{Metric.} Interval estimates need the nuScenes detection score to be computed
+thousands of times, once per bootstrap replicate, so the metric was reimplemented in
+vectorized NumPy with per-keyframe weights. It covers AP over the 0.5/1/2/4\,m
+center-distance thresholds, the five true-positive errors and NDS. A golden test runs the
+official devkit's \texttt{DetectionEval} on deterministic noisy predictions for the
+nuScenes-mini val keyframes and asserts agreement to $10^{-6}$ for every class AP, every
+true-positive error, mAP and NDS; the observed agreement is about $10^{-9}$. This test runs
+on mini, not on full trainval.
+% src: tests/test_detect_metric_devkit.py (docstring: "Agreement is to ~1e-9 ... tolerance 1e-6"; mini_val), scripts/make_detection_fixtures.py
+
+% ===========================================================================
+\section{Sensor synchronization}\label{sec:sync}
+
+nuScenes cameras do not run on their own clocks. ``The exposure of a camera is triggered
+when the top lidar sweeps across the center of the camera's FOV,'' and the lidar's timestamp
+is taken when its rotation completes~\citep[\S2]{caesar2020nuscenes}. Each camera therefore
+fires at a fixed point in the lidar's rotation, before the lidar timestamp. The dataset
+records 12 camera exposures per second, spread over 20 lidar sweeps, so not every sweep has
+an exposure from every camera~\citep{caesar2020nuscenes}. A common shortcut is to pair each
+sweep with the camera frame nearest to it in time. Figure~\ref{fig:sync} shows why that
+fails.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=0.85mm, y=1mm, font=\footnotesize]
+  \draw[-{Stealth}] (-60,0) -- (95,0) node[right] {$t$ (ms)};
+  \foreach \t in {0,50} {\draw (\t,-1.5) -- (\t,1.5); \node[below] at (\t,-1.5) {\t};}
+  \draw[very thick, black] (0,0) -- (0,12) node[above, align=center] {lidar sweep $k$\\timestamp};
+  \draw[very thick, black!50] (50,0) -- (50,12) node[above, align=center] {sweep $k{+}1$};
+  % CAM_FRONT_LEFT offset -43.5 ms (src: docs/results/m3_ingest_trainval.md)
+  \fill[blue!70] (-43.5,0) circle (1.4);
+  \node[blue!70, below=3mm, align=center] at (-43.5,0) {exposure of sweep $k$\\$-43.5$ ms};
+  \fill[orange!90!black] (6.5,0) circle (1.4);
+  \node[orange!90!black, below=3mm, align=center] at (16,0) {exposure of sweep $k{+}1$\\$+6.5$ ms (if it fires)};
+  \draw[-{Stealth}, orange!90!black, thick] (0,5) to[bend left=30] node[above right, pos=0.6] {nearest} (6.5,1.8);
+  \draw[-{Stealth}, blue!70, thick] (0,7) to[bend right=25] node[above left, pos=0.5] {$t_k + \text{offset}$} (-43.5,1.8);
+\end{tikzpicture}
+\caption{CAM\_FRONT\_LEFT fires 43.5\,ms before sweep $k$'s timestamp. When it also fires
+for sweep $k{+}1$, that exposure is only 6.5\,ms after $t_k$, so nearest-timestamp matching
+picks it. Matching at $t_k$ plus the camera's offset picks the right frame.}
+\label{fig:sync}
+\end{figure}
+
+\paragraph{Method.} The offset for each camera is the median of $t_\text{camera} -
+t_\text{lidar}$ over keyframes, where nuScenes itself pairs the frames. A sensor whose
+keyframe offsets spread over more than 5\,ms is treated as free-running, with offset 0;
+this is how the radars are classified.
+% src: autodrive/sync.py trigger_offset_us (median; max_spread_us = 5_000); ingest/sync_assets.py
+Each sweep is then
+matched to the exposure nearest $t_\text{lidar} + \text{offset}$, and accepted if the
+residual is within 10\,ms. Radars are not triggered; each is matched within 40\,ms.
+% src: docs/results/m1_sync.md header ("Match rate uses 10 ms on the residual for triggered sensors, 40 ms for free-running")
+Agreement is scored against nuScenes' own keyframe pairing. Both rules search $\pm 50$\,ms.
+% src: scripts/sync_nearest_vs_offset.py (TOLERANCE_US = 50_000)
+
+\paragraph{Results.} Table~\ref{tab:sync} gives the result. On the three front cameras,
+nearest-timestamp matching agrees with nuScenes on 74.7--74.9\% of keyframes. In 87 of the
+850 scenes, CAM\_FRONT agrees on fewer than half; the worst scene agrees on 5\%. The fixed
+offsets agree on 100\% of keyframes on five cameras, and on 99.99\% on CAM\_BACK\_RIGHT.
+% src: docs/results/m1_nearest_vs_offset.md (trainval table; "87 below 50% agreement, worst scene-0800 at 0.050"; CAM_BACK_RIGHT 0.9999)
+The difference comes from the offsets. The three front cameras fire more than 25\,ms (half
+a sweep) before the lidar timestamp. Their exposure for the next sweep, when there is one,
+is therefore nearer in time than their exposure for this one. The back cameras' offsets are
+under 25\,ms, and nearest matching happens to work for them. Since nearest matching is
+wrong exactly when the next sweep also has an exposure, the camera evidently fires on
+consecutive sweeps for about a quarter of keyframes.
+% src: docs/results/m1_nearest_vs_offset.md ("Why" paragraph); offsets: docs/results/m3_ingest_trainval.md
+The offsets estimated on mini hold on all 850 scenes in both cities, within 0.4\,ms. The
+residuals after removing them have a median of 0.75--0.79\,ms, a 95th percentile of
+2.2\,ms and a maximum of 9.9\,ms. Every camera has its own exposure on 59\% of lidar
+sweeps. Radars match within 40\,ms on 98.2--99.6\% of sweeps, with a median residual of
+about 18\,ms.
+% src: docs/results/m3_ingest_trainval.md (offsets within 0.4 ms of mini: m5_predictions.md scorecard #3; residual p50/p95/max; 59%; radars 98.2-99.6%, p50 ~18 ms)
+
+\begin{table}[t]
+\centering\small
+\caption{Camera--lidar matching on nuScenes trainval (34,149 keyframes per camera): the
+share of keyframes where the chosen frame is the one nuScenes paired with the sweep, and
+the trigger offset ($t_\text{camera} - t_\text{lidar}$).}
+\label{tab:sync}
+% src: docs/results/m1_nearest_vs_offset.md (trainval) and docs/results/m3_ingest_trainval.md (offsets)
+\begin{tabular}{lrrr}
+\toprule
+camera & trigger offset & nearest timestamp & at trigger offset \\
+\midrule
+CAM\_FRONT\_LEFT  & $-43.5$ ms & 0.747 & 1.0000 \\
+CAM\_FRONT        & $-35.9$ ms & 0.748 & 1.0000 \\
+CAM\_FRONT\_RIGHT & $-27.9$ ms & 0.749 & 1.0000 \\
+CAM\_BACK\_RIGHT  & $-20.3$ ms & 1.000 & 0.9999 \\
+CAM\_BACK         & $-10.7$ ms & 1.000 & 1.0000 \\
+CAM\_BACK\_LEFT   & $-0.9$ ms  & 1.000 & 1.0000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Synced is not simultaneous.} A correctly triggered CAM\_FRONT\_LEFT frame is
+still 43\,ms older than the lidar timestamp, and the car keeps moving in that time.
+Projecting lidar points into the image with the lidar's ego pose for both sensors, instead
+of each sensor's own pose, moves the points by a median of 24\,px on CAM\_FRONT\_LEFT at a
+median speed of 5\,m/s. Above 8\,m/s the median is 57\,px. On CAM\_BACK\_LEFT, whose
+offset is under 1\,ms, the shift is 0.35\,px.
+% src: docs/results/m1_projection.md (own exposure rows: FRONT_LEFT 43.1 ms, 5.0 m/s, 24.34 px, 57.38 px over 8 m/s; BACK_LEFT 0.35 px). Computed on mini.
+The compensated projection matches the devkit's \texttt{map\_pointcloud\_to\_image} on 21
+reference pairs to within 0.06\,px.
+% src: docs/results/m1_projection.md; tests/test_projection_devkit.py
+\paragraph{Where to store points.} That 0.06\,px is the devkit's float32 storage in the
+global frame. nuScenes ego poses reach 3.3\,km from the map origin on trainval. At that
+magnitude, adjacent float32 values are 0.24\,mm apart, enough to move a projected point.
+The pipeline stores points in the ego frame, where coordinates stay within about 100\,m.
+% src: docs/report/report_numbers.md (max |x or y| 3,333 m trainval; float32 spacing 0.244 mm)
+
+% ===========================================================================
+\section{Data loading}\label{sec:loading}
+
+\paragraph{Design.} The question was what limits throughput when a model trains on six
+full-resolution camera images plus a lidar sweep per sample. To measure the disk rather
+than the page cache, the benchmark replicates the nuScenes-mini sweeps $\times 16$, giving
+62,960 samples and 67--112\,GB per format. That is more than twice the VM's memory, so
+reads have to come from disk.
+% src: docs/results/m2_summary.md (header)
+Before each run, the harness empties Linux's page cache and then streams a 48\,GB filler
+file. The filler evicts the cache the Windows host keeps of the VM's disk image, which
+\texttt{drop\_caches} does not reach.
+% src: bench/run.py (docstring; FLUSH_GB = 48)
+Each configuration runs in a fresh process: batch size 8, three repeats, reporting the
+median. A simulated 50\,ms model step (a timed GPU spin) separates loader cost from model
+cost. The headline measure is \emph{GPU idle}: the share of wall time the GPU waits for
+input.
+% src: docs/results/m2_summary.md
+Readers: Parquet read as a row-group stream or as a random-access map-style dataset;
+WebDataset shards; and Lance. The baseline decodes in four DataLoader worker processes with
+PIL.
+
+\paragraph{The formats tie; decode is the bottleneck.} The three streaming formats deliver
+55--56 samples/s with the GPU idle 42\% of the time (Table~\ref{tab:loading}). They stay tied
+at every step time, worker count and prefetch setting tried. With one camera instead of six,
+every streaming reader reaches the step's ceiling of about 151 samples/s at 1\% idle.
+% src: docs/results/m2_decoder-cold-x16-rtx5090.md (PIL @50 ms: 56/56/55, 42%); m2_cameras-cold-x16-rtx5090.md (150-152, 1%)
+A py-spy profile of the PIL workers shows 48\% of their CPU time decoding JPEGs and about
+40\% moving decoded pixels: collating, copying to shared memory and NumPy copies of about
+207\,MB per batch. The main process then pins the same 207\,MB again before the
+host-to-device copy. That pinning thread made the simulated 50\,ms step run 60--66\,ms in
+PIL runs, so for those runs GPU idle \emph{understates} the stall by about 10\,ms per batch.
+% src: docs/results/m2_profile-rtx5090.md (48%, ~40%, ~207 MB; pin_memory on/off 60.5-66.4 / 50.5 ms)
+Random access is the one format choice that matters, and it hurts. Globally shuffled
+map-style Parquet reads whole row groups for single samples: it delivers 8 samples/s with
+84$\times$ read amplification and 89\% idle.
+% src: docs/results/m2_shuffle-cold-x16-rtx5090.md (parquet_map shuffle True: 8, 89%, 83.8x)
+
+\begin{table}[t]
+\centering\small
+\caption{Loader fixes, ranked, at a 50\,ms simulated step ($\times 16$ replicas, cold
+cache, medians of 3 runs). Ranges span the three streaming formats.}
+\label{tab:loading}
+% src: docs/results/m2_summary.md (ranked fix list), with each row's suite report:
+%   baseline: m2_decoder-cold-x16-rtx5090.md PIL rows; overlap: m2_overlap-cold-x16-rtx5090.md;
+%   nvJPEG serial / turbo: m2_decoder-cold-x16-rtx5090.md; workers: m2_workers-cold-x16-rtx5090.md;
+%   prefetch / start method: m2_prefetch-, m2_mp_context-cold-x16-rtx5090.md; shuffle: m2_shuffle-cold-x16-rtx5090.md
+\begin{tabular}{lrrl}
+\toprule
+change & samples/s & GPU idle & note \\
+\midrule
+baseline: 4 workers, PIL decode & 55--56 & 42\% & formats tied \\
+nvJPEG on the GPU, overlapped with the step & \textbf{142--150} & \textbf{1--3\%} & 2.8--4.0 CPU cores vs 5.5 \\
+nvJPEG, not overlapped & 89--91 & 0--1\% & decode takes 41--42\% of GPU time \\
+libjpeg-turbo in the workers & 70--72 & 25--27\% & pixels still move through IPC \\
+8 workers instead of 4 & 62--64 & 35--36\% & +45\% CPU, +50\% memory \\
+prefetch 4/8, forkserver or spawn & 57--61 & $\sim$40\% & no added decode capacity \\
+random-access Parquet, global shuffle & 8 & 89\% & 84$\times$ read amplification \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{The fix.} Decoding on the GPU with nvJPEG~\citep{nvjpeg} removes the decode work
+and leaves the workers about 1\,MB of encoded bytes per sample to ship instead of decoded
+pixels. Run serially, it gives 89--91 samples/s. The GPU no longer waits, but decoding
+takes 42\% of its time. The decode call blocks the host even on its own CUDA stream, so
+moving it to a separate thread is what lets it overlap with the step. Overlapped, it gives
+142--150 samples/s at 1--3\% idle: 2.5--2.7$\times$ the baseline, on fewer CPU cores.
+% src: docs/results/m2_overlap-cold-x16-rtx5090.md (142/150/150; 3%/1%/1%; CPU 2.8/3.1/4.0); m2_summary.md (~1 MB per sample; nvJPEG serial 89-91);
+%      speed-up = 142/56 .. 150/56 = 2.5 .. 2.7. DALI~\citep{dali} packages the same idea; it was not benchmarked here.
+Adding workers is the expensive non-fix. Going from four to eight buys 10\% more throughput
+for 45\% more CPU and 50\% more memory, because workers add decode capacity in proportion
+to the cores and memory they use.
+Figure~\ref{fig:gpu} shows the result across model step times.
+% src: docs/results/m2_summary.md row 4; m2_workers-cold-x16-rtx5090.md
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/gpu_util_vs_step.pdf}
+\caption{GPU utilization (share of wall time spent on the model step) against the simulated
+step time. Solid lines: PIL decode in the workers. Dashed lines: nvJPEG on the GPU,
+overlapped. Regenerated from \texttt{bench/results/*.jsonl} by \texttt{bench.plots}.}
+\label{fig:gpu}
+\end{figure}
+
+\paragraph{Storage: local disk vs local S3.} The storage comparison ran at $\times 1$ on
+the same NVMe disk, with SeaweedFS as a local S3 server. At the 50\,ms step, storage makes
+no difference to reading alone: every format reaches the step's ceiling on both. The full
+nvJPEG pipeline loses 0--7\%, the most for Lance.
+% src: docs/results/m2_storage-cold-rtx5090.md (decode False @50 ms: 156-157 both; nvJPEG overlap: parquet 145->142, wds 150->150, lance 152->142); m2_summary.md "0-7%"
+At the loader's own limit (no step, no decode), S3 costs streaming Parquet 6\%, WebDataset
+31\% and Lance 63\%. Many small random reads suffer most, and a real network round trip
+would make this worse.
+% src: docs/results/m2_summary.md, Storage; m2_storage-cold-rtx5090.md (step 0: 781->738, 673->467, 823->308)
+
+\paragraph{With a real model.} The simulated step cannot show contention for the GPU, so
+the decoders were also run with a real training step: the ResNet-18 camera encoder of a
+BEVDet-style model~\citep{huang2021bevdet} at $256\times704$, trained with AdamW in bfloat16.
+On its own, its step takes 54\,ms. PIL gives 55 samples/s at 43\% idle; overlapped nvJPEG
+gives 129 samples/s at 1\% idle (2.3$\times$), 88\% of the model's ceiling. Sharing the GPU
+with decoding stretches the step from 54 to 59\,ms. With ResNet-50 (164\,ms per step), the
+model is the bottleneck and even PIL keeps up at 1\% idle. Whether the loader matters
+depends on how fast the model consumes samples, so it has to be measured against the model
+being trained.
+% src: docs/results/m2_real_model-cold-x16-rtx5090.md (M2b table and bullets)
+
+% ===========================================================================
+\section{Scenario mining}\label{sec:search}
+
+\paragraph{Setup.} All 204,894 keyframe camera images in trainval (34,149 keyframes
+$\times$ 6 cameras) were embedded with CLIP ViT-B/32~\citep{radford2021clip}. Each image is
+decoded with nvJPEG and represented by the mean of two $224\times224$ crops. Embedding took
+9\,min\,43\,s, sharing the GPU with a training run, and the embeddings are stored in Lance.
+% src: docs/results/m4_search_trainval.md (header)
+A keyframe's CLIP score for a text query is the maximum over its six cameras. Three search
+methods are compared. \emph{CLIP} ranks keyframes by that score. \emph{Structured} filters
+keyframes by features computed from the annotations, such as the number of pedestrians
+within 20\,m. \emph{Hybrid} applies the structured filter and ranks what passes by CLIP
+score.
+
+\paragraph{Weak labels.} Ground truth is weak. Night and rain come from the free-text scene
+descriptions, so they label whole scenes, not frames. Object counts come from the annotated
+boxes. Results are reported as precision@$k$ with Wilson 95\%
+intervals~\citep{wilson1927}, against the label's base rate. The queries were written once
+and not tuned against the labels.
+% src: docs/results/m4_search_trainval.md ("Reading it", Caveats)
+
+\begin{table}[t]
+\centering\small
+\caption{Precision@20 (Wilson 95\% interval) on trainval keyframes. ``Scenes'' counts
+the distinct scenes the top 20 come from.}
+\label{tab:search}
+% src: docs/results/m4_search_trainval.md (k = 20 rows)
+\begin{tabular}{llccc}
+\toprule
+query (base rate) & & CLIP & structured & hybrid \\
+\midrule
+pedestrians crossing at night (2.2\%) & p@20 & 0.90 \ci{0.70}{0.97} & 0.25 \ci{0.11}{0.47} & 1.00 \ci{0.84}{1.00} \\
+                                      & scenes & 8 & 4 & 8 \\
+pedestrians in the rain (1.8\%)       & p@20 & 0.65 \ci{0.43}{0.82} & 0.00 \ci{0.00}{0.16} & 0.95 \ci{0.76}{0.99} \\
+                                      & scenes & 10 & 4 & 7 \\
+cyclist next to the car (24.8\%)      & p@20 & 0.80 \ci{0.58}{0.92} & 0.95 \ci{0.76}{0.99} & 1.00 \ci{0.84}{1.00} \\
+                                      & scenes & 12 & 2 & 11 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Results.} Hybrid search has the highest precision on all three compound queries
+(Table~\ref{tab:search}). The two halves cover each other's blind spots. Annotations count
+objects exactly but know nothing about light or weather. CLIP alone ranks night and rain
+well (precision@100 of 1.00 and 0.98) but cannot count. Precision is not the same as
+diversity: the structured filter's top 20 cyclists come from two scenes, and hybrid's from
+eleven.
+% src: docs/results/m4_search_trainval.md (night/rain clip @100; distinct scenes)
+
+\paragraph{What these labels can and cannot judge.} Part of hybrid's advantage comes from
+how the labels are built. The weak label for ``pedestrians crossing at night'' is ``night
+scene \emph{and} at least three pedestrians within 20\,m''. The structured filter is the
+second half of that label, so every keyframe hybrid ranks already satisfies it. Hybrid only
+has to put the night keyframes first among those that pass, where night is 9.3\% of
+keyframes rather than 2.2\%. The same holds for the cyclist query: 76\% of keyframes that
+pass its filter already satisfy the rest of the label.
+% src: docs/report/report_numbers.md (7,910 pass n_ped_20m >= 3; night 9.3%; cyclist filter: 76.3% have an object within 10 m)
+The labels can show that CLIP adds weather and lighting the annotations lack. They cannot
+show whether a returned frame shows people \emph{crossing}, or whether the rain is visible
+in that frame rather than just recorded for the scene. That would take human review of the
+returned frames, which was not done.
+
+% ===========================================================================
+\section{Labeling-budget experiment}\label{sec:budget}
+
+\paragraph{Question and protocol.} Suppose labels are the expensive resource: the budget
+is 150 of the 700 training scenes. Does choosing which scenes to label beat choosing at
+random? The predictions were written and committed before any trainval
+training.
+% src: docs/notes/m5_predictions.md (predictions 9-12, committed 1275dd8, 2026-10-30 20:54)
+\begin{itemize}\setlength{\itemsep}{1pt}
+\item \textbf{Round 0.} 75 random scenes, trained for 12,000 steps with seeds 0 and 1. The
+  model's weakest slices were the rare classes: bicycle AP 0.000, construction vehicle 0.001,
+  motorcycle 0.034. Night and rain scored at its overall level, so they were not targeted.
+\item \textbf{Round 1.} 75 more scenes from the 625-scene pool, chosen three ways.
+  \emph{Random.} \emph{Mined}: CLIP search over the pool's camera images, with three queries
+  written before selection, about bicycles, construction sites and motorcycles; 25 scenes
+  each, taken in turn. The pool's labels were never read.
+  \emph{Uncertain}: the scenes where the round-0 model is least confident, by the mean
+  binary entropy of its top 50 detections per keyframe~\citep{lewis1994uncertainty}.
+\item Each 150-scene set was trained from scratch for the same 12,000 steps, with seeds 0
+  and 1, and scored on all 150 val scenes.
+\end{itemize}
+% src: docs/results/m5_budget_experiment.md ("The experiment"); queries and selection fixed in docs/notes/m5_predictions.md, "Round 1" (4d1f440, 02:52, before selection)
+The pre-registered prediction was that mined scenes beat random on all three target classes
+by more than the overlap of their intervals, in both seeds; that overall mAP stays within
+$\pm 2$ points; and that uncertainty lands between the two.
+
+\paragraph{What each strategy bought.} Mining found what it was asked for, from images
+alone. Compared with random, its 150-scene set has 53\% more motorcycle boxes, 57\% more
+construction vehicles and 24\% more bicycles. The uncertainty strategy went somewhere
+nobody asked: its set has 183\% more traffic-cone boxes than random's, 2.8$\times$ as many.
+Cones are small objects the round-0 model scored near 0.5, which is exactly where binary
+entropy peaks.
+% src: docs/results/m5_budget_experiment.md ("What each strategy actually bought": 3,012/1,974; 3,968/2,524; 2,085/1,685; 28,689/10,121)
+
+\begin{table}[t]
+\centering\small
+\caption{Labeling-budget results on nuScenes val: AP for seed 0 / seed 1, and the paired
+difference from random (mean over both seeds, 95\% paired scene-bootstrap interval,
+1,000 replicates).}
+\label{tab:budget}
+% src: docs/results/m5_budget_experiment.md (Results table; paired table). Replicate count: see docs/results/m5_budget_multiplicity.md
+\begin{tabular}{lccc}
+\toprule
+ & random & mined & uncertain \\
+\midrule
+mAP        & 0.220 / 0.207 & 0.220 / 0.214 & 0.233 / 0.223 \\
+motorcycle & 0.087 / 0.077 & 0.120 / 0.107 & 0.072 / 0.073 \\
+traffic cone & 0.206 / 0.203 & 0.250 / 0.235 & 0.318 / 0.329 \\
+car        & 0.708 / 0.702 & 0.691 / 0.695 & 0.715 / 0.715 \\
+\midrule
+$\Delta$mAP vs random & --- & +0.003 \ci{-0.006}{+0.012} & \textbf{+0.014} \ci{+0.005}{+0.023} \\
+$\Delta$motorcycle    & --- & \textbf{+0.032} \ci{+0.007}{+0.060} & $-0.009$ \ci{-0.062}{+0.052} \\
+$\Delta$traffic cone  & --- & +0.038 \ci{+0.011}{+0.063} & \textbf{+0.119} \ci{+0.070}{+0.156} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Results.} Table~\ref{tab:budget} and Figure~\ref{fig:budget} give the results.
+Judged by its own rule, the pre-registered prediction \textbf{failed}. Mined beat random on
+motorcycle in both seeds (0.120 vs 0.087, 0.107 vs 0.077), but the two runs' separate
+intervals overlap on every slice. Bicycles and construction vehicles stayed near AP 0 for
+every strategy. Uncertainty was not between the other two: it scored lowest on motorcycles
+and best overall. Overall mAP did stay within $\pm 2$ points, as predicted.
+% src: docs/notes/m5_predictions.md (Round 1 verdict, scorecard 9-12)
+
+Separate intervals overlapping is not a test of a difference. Both runs are scored on the
+same val scenes, and most of each interval's width is scene difficulty they share. After
+the results were in, a paired scene bootstrap was added: each replicate resamples the val
+scenes once and scores every run on that sample. It is reported as an additional,
+post-hoc reading. By it, uncertainty-based selection improved mAP by
++1.4 points \ci{+0.5}{+2.3}, almost all of it from traffic cones (+11.9 AP). Mining improved
+motorcycle AP by +3.2 points \ci{+0.7}{+6.0}, or +38\% relative to random's 0.082, at no
+overall cost.
+% src: docs/results/m5_budget_experiment.md (paired table; "0.114 vs 0.082, +38% relative")
+
+\paragraph{Multiple comparisons.} The paired table has 21 cells: 3 comparisons $\times$
+7 metrics. Under Holm's correction for all 21~\citep{holm1979}, the uncertainty mAP gain
+survives (\MultUncMap). The mined motorcycle gain does not (\MultMoto). It does survive the
+less strict Benjamini--Hochberg false-discovery-rate control~\citep{benjamini1995}. Given
+two seeds and a test chosen after the fact, the motorcycle result is best read as
+suggestive. The $p$-values are two-sided normal approximations from the bootstrap
+standard deviation, at the same 1,000 replicates and seed as the intervals.
+% src: docs/results/m5_budget_multiplicity.md (scripts/paired_multiplicity.py --n 1000)
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{figures/budget_paired.pdf}
+\caption{Paired differences from random selection (2-seed means, 95\% paired
+scene-bootstrap intervals). Drawn from the paired table in
+\texttt{docs/results/m5\_budget\_experiment.md}.}
+\label{fig:budget}
+\end{figure}
+
+\paragraph{What it means.} Every strategy paid somewhere. Mining's scenes cost 1.2 points
+of car AP and 0.8 of pedestrian AP; uncertainty's cost 2.2 points of pedestrian AP. At a
+fixed budget, choosing scenes for one class takes them away from another. Text queries
+found what was asked for; model uncertainty found a weakness nobody had named. The two are
+complementary: mined against uncertain splits by class (motorcycle $+4.1$ for mined, cones
+$+8.1$ for uncertain) rather than one ranking above the other. Some classes did not respond
+to any selection at this budget. Even the 700-scene model, with 4.7$\times$ the labels,
+reaches only 0.07--0.08 AP on bicycles and construction vehicles.
+% src: docs/results/m5_budget_experiment.md ("What it means"; paired table rows car/pedestrian, mined-uncertain column)
+
+% ===========================================================================
+\section{From failure analysis to a model fix}\label{sec:failures}
+
+Before spending more labels, the 700-scene model's misses were examined. Predictions with
+score $\geq 0.3$ were matched to ground truth at 2\,m (recall 0.70, precision 0.70 on val),
+and recall was sliced by distance, point count, crowding and lighting, alongside a gallery
+of rendered failure cases.
+% src: docs/results/m5_failure_gallery.md (header; "recall 0.70, precision 0.70")
+
+\paragraph{Pedestrians are lost in groups.} Most classes behave as expected: recall falls
+with range and with fewer lidar points. Car recall is 0.97 at 0--10\,m and 0.67 at
+40--50\,m. Pedestrian recall barely changes with distance (0.56--0.62 from 0 to 40\,m).
+It does change with the distance to the \emph{nearest other pedestrian}: 0.37 within 1\,m,
+0.58 at 1--2\,m and 0.78 beyond 2\,m. A third of val pedestrians stand within 1\,m of
+another. The cause is the 0.8\,m output cell. In 4.5\% of cases two pedestrians share a
+cell, and since a cell holds one heatmap peak and one regression target, one of them cannot
+be predicted. In another 39\% they sit in neighbouring cells, where the $3\times3$ max-pool
+at decoding keeps only the stronger peak. Recall for these two groups is 0.30 and 0.40,
+against 0.77 for the rest.
+% src: docs/results/m5_failure_gallery.md (Finding 1 and 2)
+Pedestrians are not badly localized: their AP is 0.509 at the 0.5\,m threshold and
+0.580 at 4\,m. They are missed, not misplaced. (The pre-registered prediction 7 expected
+the opposite and was wrong.)
+% src: docs/results/m5_budget_experiment.md ("Where pedestrians lose"); m5_predictions.md scorecard 7
+
+\paragraph{The fix is resolution, not data.} No number of mined crowd scenes can put two
+people into one cell, so the next change was to the model. Upsampling the neck to stride~2
+gives 0.4\,m cells, where only 0.3\% of pedestrians share a cell and 11\% neighbour one.
+% src: docs/results/m5_failure_gallery.md ("At 0.4 m cells, 0.3% share and 11% neighbour")
+With the same scenes, schedule, seed and augmentation, pedestrian AP rose from 0.539 to
+0.709 (paired +16.9 \ci{+14.2}{+19.8}) and mAP from 0.384 to 0.418 (+3.4 \ci{+2.5}{+4.3}).
+Recall for pedestrians within 1\,m of another rose from 0.37 to 0.66. Isolated pedestrians
+went from 0.78 to 0.79, which works as a control: the gain is where cells collided
+(Figure~\ref{fig:crowd}). Precision did not fall (0.70 to 0.72). The cost: construction
+vehicles lost 3.2 AP \ci{-5.5}{-0.6}, far-range car recall at 40--50\,m fell from 0.67 to
+0.62, and training throughput fell from 80 to 55 samples/s.
+% src: docs/results/m5_stride2.md (Results table; recall table; precision; "What it cost"; training)
+
+\begin{figure}[t]
+\centering
+\begin{minipage}[t]{0.47\linewidth}\vspace{0pt}
+\includegraphics[width=\linewidth]{figures/crowd_recall.pdf}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.5\linewidth}\vspace{0pt}
+\includegraphics[width=\linewidth]{figures/ap_by_head.pdf}
+\end{minipage}
+\caption{Left: pedestrian recall by distance to the nearest other pedestrian (from
+\texttt{m5\_stride2.md} and \texttt{m5\_split\_heads.md}). Right: per-class AP on val for
+each head layout, from the runs' \texttt{metrics.json} (the README chart of
+\texttt{detect.plots}, redrawn smaller).}
+\label{fig:crowd}
+\end{figure}
+
+\paragraph{Split heads.} The stride-2 costs fall on large objects, so the next run split
+the heads. The shared backbone feeds two necks: stride 2 for barrier, motorcycle, bicycle,
+pedestrian and traffic cone, and stride 4 for car, truck, construction vehicle, bus and
+trailer. This resembles the class-group heads of CBGS~\citep{zhu2019cbgs}. The result is
+the best detector in the study: \textbf{0.431 mAP / 0.542 NDS}, +1.3 mAP
+\ci{+0.5}{+2.1} over stride~2. Pedestrian AP is 0.719, and car recall at 40--50\,m is back
+to 0.67. The predicted mechanism was only half right. Construction vehicles did
+\emph{not} recover (0.061, against 0.051 at stride 2 and 0.083 at stride 4), so the
+0.4\,m cells were not the whole cause of their loss. Motorcycles gained an unpredicted
++6.8 AP \ci{+2.8}{+10.0}. One plausible reading, not tested, is that they no longer share
+a 64-channel head with cars and trucks.
+% src: docs/results/m5_split_heads.md (Results, gallery table, "What it means", scorecard 19-21)
+
+\paragraph{Lesson.} The largest single gain in the study, +17 pedestrian AP, came from
+looking at failures and finding a resolution limit. The labeling-budget experiment moved
+pedestrian AP by a few points at most, and no choice of scenes could have fixed this.
+A data engine needs a step that asks whether the failure is a data problem at all.
+% src: m5_stride2.md (+16.9); m5_budget_experiment.md paired pedestrian rows (-0.8 / -2.2 / +1.3)
+
+% ===========================================================================
+\section{Limitations}\label{sec:limits}
+
+\begin{itemize}\setlength{\itemsep}{1pt}
+\item \textbf{One dataset, one sensor setup.} The trigger offsets are a property of the
+  nuScenes vehicle; another setup needs its own measurement, not these numbers.
+\item \textbf{One laptop.} The loader results are for one GPU, 16 CPUs and an NVMe disk
+  under WSL2. ``S3'' is SeaweedFS on localhost, with no network round trip. The
+  storage comparison ran at $\times 1$ replicas, not $\times 16$. The $\times 16$ data are
+  replicas of mini, not 16 distinct datasets.
+  % src: docs/results/m2_summary.md, Caveats
+\item \textbf{Short schedules and few seeds.} The budget runs are about 8 epochs over 150
+  scenes. Each strategy has two training seeds, and each head layout has one. The paired
+  intervals cover val-scene sampling, not training noise. In the budget runs, two seeds
+  differed by at most 1.3 mAP, an order of magnitude below the stride-2 effect, but more
+  seeds are needed before the smaller effects can be trusted.
+  % src: docs/results/m5_budget_experiment.md, Caveats; m5_stride2.md, Caveats ("<= 1.3 mAP")
+\item \textbf{Post-hoc analysis.} The paired bootstrap was chosen after the budget results;
+  the motorcycle gain does not survive correction for multiple comparisons
+  (\S\ref{sec:budget}).
+\item \textbf{The detector is below published models.} 0.431 mAP / 0.542 NDS, against 0.503 /
+  0.602 for the authors' CenterPoint pillar model with copy-paste augmentation and grouped
+  heads~\citep{centerpoint_repo}. With no copy-paste, rare classes stay weak.
+  Conclusions about rare classes may change with a stronger model. Inference cost was not
+  measured.
+\item \textbf{Weak labels for search.} Scene-level weather and lighting labels, partly
+  satisfied by construction for the hybrid method (\S\ref{sec:search}); no human review of
+  returned frames.
+\item \textbf{The metric is our own.} It matches the devkit to $10^{-6}$ on synthetic
+  predictions for nuScenes-mini val; it has not been compared with the devkit on full
+  trainval predictions.
+\item \textbf{The model step in the loader benchmark is simulated} except in the real-model
+  check, which used a camera encoder, not the lidar detector of
+  \S\ref{sec:budget}--\ref{sec:failures}.
+\end{itemize}
+
+% ===========================================================================
+\section{Related work}\label{sec:related}
+
+\paragraph{Datasets and sync.} nuScenes~\citep{caesar2020nuscenes} documents the
+lidar-triggered camera exposure that \S\ref{sec:sync} measures. The Waymo Open
+Dataset~\citep{sun2020waymo} describes its own camera--lidar synchronization and
+rolling-shutter handling. This report quantifies what the common nearest-timestamp shortcut
+costs on nuScenes; it does not propose a new synchronization method.
+
+\paragraph{Input pipelines.} Data stalls in DNN training were characterized by Mohan et
+al.~\citep{mohan2021datastalls}, who also found preprocessing to be a common bottleneck.
+tf.data~\citep{murray2021tfdata}, FFCV~\citep{leclerc2023ffcv} and DALI~\citep{dali}
+address it with parallel and GPU preprocessing. WebDataset and AIStore~\citep{webdataset,
+aizman2019hpio} target sequential shard I/O, and Lance~\citep{lance_paper} targets random
+access in a columnar format. Here the result is narrower: with six full-resolution cameras
+per sample, decoding dominates and these format choices tie.
+
+\paragraph{Detectors.} PointPillars~\citep{lang2019pointpillars} introduced the pillar
+encoder. CenterPoint~\citep{yin2021centerpoint} the center heatmap. CBGS~\citep{zhu2019cbgs}
+grouped heads and class-balanced sampling. SECOND~\citep{yan2018second} ground-truth
+sampling. BEVDet~\citep{huang2021bevdet} is the camera model used in the loader check.
+
+\paragraph{Data selection.} Uncertainty sampling goes back to Lewis and
+Gale~\citep{lewis1994uncertainty}; Settles~\citep{settles2009survey} surveys active
+learning. In driving, Feng et al.~\citep{feng2019activelidar} apply uncertainty-based
+selection to a lidar detector, and Haussmann et al.~\citep{haussmann2020scalable} to camera
+object detection at production scale. The
+industrial data-engine loop was described publicly by
+Tesla~\citep{tesla2021aiday,karpathy2021cvprwad}. Language-based scene retrieval for
+driving has been explored with BEV and CLIP
+representations~\citep{tang2024bevtsr,elhenawy2025clipscene}. This study adds a small,
+pre-registered, paired comparison of text-mined and uncertainty-based selection at a fixed
+budget, with negative results kept.
+
+% ===========================================================================
+\section{Reproducibility}\label{sec:repro}
+
+Code, generated reports and predictions are in the repository. All commands are
+\texttt{make} targets; \texttt{docs/SETUP.md} covers installation under WSL2.
+
+\begin{center}\small
+% src: README.md (Reproduce), docs/results/m3_ingest_trainval.md, m4_search_trainval.md, m5_budget_experiment.md, m5_stride2.md, m5_split_heads.md
+\begin{tabular}{p{0.36\linewidth}p{0.56\linewidth}}
+\toprule
+command & what it does, and time on the RTX 5090 laptop \\
+\midrule
+\texttt{make setup check test} & environment, then tests; runs without nuScenes (data tests skip) \\
+\texttt{make m1} & mini: dlt $\to$ dbt $\to$ sync $\to$ projection check $\to$ samples \\
+\texttt{make bench SUITE=\ldots} & one loader suite, cold cache, 3 repeats (needs the $\times 16$ formats) \\
+\texttt{make ingest-trainval} & 850 scenes: load (11 min), dbt (11 s), sync (3 min), detection index \\
+\texttt{make mine} & CLIP-embed 204,894 images (9 min 43 s) and the search table \\
+\texttt{make detect STRIDE=split} & 700 scenes, 20 epochs (about 3 h; stride 4: 1 h 57 min) \\
+\texttt{make budget} & 8 training runs of 12,000 steps and the paired comparisons \\
+\texttt{make report} & this PDF from the committed figures \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{What needs the full download.} The sync and loader results and all tests run on
+nuScenes-mini (about 5\,GB). Everything in \S\ref{sec:search}--\ref{sec:failures} needs
+trainval: the archives are 314\,GB, and the subset kept here (keyframe images, lidar sweeps
+and metadata) is 249\,GB.
+% src: README.md, Data / Disk table (5 GB; 249 GB; downloaded .tgz 314 GB)
+The $\times 16$ loader datasets take 67--112\,GB per format. nuScenes is not
+redistributed; the dataset's terms of use apply~\citep{caesar2020nuscenes}.
+
+\paragraph{Pre-registration trail.} Prediction files are committed before their results,
+except predictions 13--15 (see the footnote in the introduction). The git history is the
+evidence.
+
+\footnotesize
+\setlength{\bibsep}{1.5pt}
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\end{document}
