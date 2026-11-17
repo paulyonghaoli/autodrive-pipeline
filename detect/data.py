@@ -45,17 +45,22 @@ SMALL = ("barrier", "motorcycle", "bicycle", "pedestrian", "traffic_cone")
 LAYOUTS = ("4", "2", "split")
 
 
-def heads(layout: str = "4") -> list[tuple[Grid, tuple[int, ...]]]:
+def heads(layout: str = "4", extent: float = 51.2) -> list[tuple[Grid, tuple[int, ...]]]:
     """What each heatmap head predicts: its grid (output stride) and its class indices.
     "4" and "2" are one head over every class; "split" puts SMALL on a stride-2 head and
-    the vehicles on a stride-4 one (CenterPoint's per-group heads)."""
+    the vehicles on a stride-4 one (CenterPoint's per-group heads). extent: the grid's half
+    width in metres (51.2 for every real run; the CPU tests use a smaller grid)."""
     every = tuple(range(len(CLASSES)))
+
+    def grid(stride):
+        return Grid(x_range=(-extent, extent), y_range=(-extent, extent), stride=stride)
+
     if layout == "split":
         small = tuple(CLASSES.index(c) for c in SMALL)
-        return [(Grid(stride=2), small), (Grid(stride=4), tuple(i for i in every if i not in small))]
+        return [(grid(2), small), (grid(4), tuple(i for i in every if i not in small))]
     if layout not in LAYOUTS:
         raise ValueError(f"head layout {layout!r}: one of {LAYOUTS}")
-    return [(Grid(stride=int(layout)), every)]
+    return [(grid(int(layout)), every)]
 
 
 MAX_OBJECTS = 500
@@ -202,12 +207,18 @@ class DetectionDataset(Dataset):
         keep = np.asarray(r["num_pts"]) > 0
         return boxes[keep], labels[keep]
 
-    def __getitem__(self, i: int) -> dict:
-        r = self.rows[i]
-        points = load_points(r, self.root, self.n_sweeps)
+    def points(self, i: int) -> np.ndarray:
+        return load_points(self.rows[i], self.root, self.n_sweeps)
+
+    def __getitem__(self, key: int | tuple[int, int]) -> dict:
+        """key: an index, or (index, epoch) from detect.dist.ShardedBatchSampler, which seeds
+        the augmentation by epoch (self.epoch, set in the main process, never reaches
+        persistent DataLoader workers)."""
+        i, epoch = key if isinstance(key, tuple) else (key, self.epoch)
+        points = self.points(i)
         boxes, labels = self.boxes(i)
         if self.train:
-            rng = np.random.default_rng((self.seed, self.epoch, i))
+            rng = np.random.default_rng((self.seed, epoch, i))
             points, boxes = augment(points, boxes, rng)
         return {"points": torch.from_numpy(crop(points, self.grid)), "index": i,
                 "targets": [{k: torch.from_numpy(v) for k, v in targets(boxes, labels, g, c).items()}
@@ -222,3 +233,48 @@ def collate(batch: list[dict]) -> dict:
     return {"points": torch.cat(pts), "index": torch.tensor([b["index"] for b in batch]),
             "targets": [{k: torch.stack([b["targets"][h][k] for b in batch]) for k in t}
                         for h, t in enumerate(batch[0]["targets"])]}
+
+
+class SyntheticDetection(DetectionDataset):
+    """A tiny deterministic stand-in for nuScenes: a few boxes per sample, points on their
+    surfaces plus ground clutter, all drawn from (seed, index). For the distributed and
+    resume tests (tests/test_ddp.py) and `detect.train --fixture N`; no data on disk."""
+
+    def __init__(self, n: int = 32, train: bool = True, layout: str = "4", seed: int = 0,
+                 extent: float = 51.2, points_per_box: int = 64, clutter: int = 512):
+        self.n, self.train, self.seed, self.extent = n, train, seed, extent
+        self.points_per_box, self.clutter = points_per_box, clutter
+        self.heads = heads(layout, extent)
+        self.grid = self.heads[0][0]
+        self.epoch = 0
+        self.rows = [{"sample_token": f"synthetic-{i}"} for i in range(n)]
+
+    def _scene(self, i: int):
+        rng = np.random.default_rng((10_000 + self.seed, i))
+        m = int(rng.integers(2, 6))
+        labels = rng.integers(0, len(CLASSES), m)
+        e = self.extent * 0.8
+        boxes = np.column_stack([rng.uniform(-e, e, (m, 2)), rng.uniform(-1.5, 0, m),
+                                 rng.uniform(0.6, 2.5, m), rng.uniform(0.6, 5, m),
+                                 rng.uniform(1, 2, m), rng.uniform(-np.pi, np.pi, m),
+                                 rng.normal(0, 2, (m, 2))]).astype(np.float32)
+        return rng, boxes, labels
+
+    def boxes(self, i: int) -> tuple[np.ndarray, np.ndarray]:
+        _, boxes, labels = self._scene(i)
+        return boxes, labels
+
+    def points(self, i: int) -> np.ndarray:
+        rng, boxes, _ = self._scene(i)
+        parts = []
+        for x, y, z, w, l, h, yaw, *_ in boxes:
+            local = rng.uniform(-0.5, 0.5, (self.points_per_box, 3)) * (l, w, h)
+            c, s = np.cos(yaw), np.sin(yaw)
+            parts.append(np.column_stack([local[:, 0] * c - local[:, 1] * s + x,
+                                          local[:, 0] * s + local[:, 1] * c + y, local[:, 2] + z]))
+        e = self.extent
+        parts.append(np.column_stack([rng.uniform(-e, e, (self.clutter, 2)),
+                                      rng.uniform(-2, -1.5, self.clutter)]))
+        xyz = np.concatenate(parts)
+        return np.column_stack([xyz, rng.uniform(0, 1, len(xyz)),
+                                rng.integers(0, 10, len(xyz)) * 0.05]).astype(np.float32)

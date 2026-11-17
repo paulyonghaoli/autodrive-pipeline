@@ -123,9 +123,9 @@ class CenterHead(nn.Module):
 class PillarDetector(nn.Module):
     """layout: detect.data.heads' name for which classes each head predicts, at what stride."""
 
-    def __init__(self, layout: str = "4"):
+    def __init__(self, layout: str = "4", extent: float = 51.2):
         super().__init__()
-        self.heads = heads(layout)
+        self.heads = heads(layout, extent)
         self.encoder = PillarEncoder(self.heads[0][0])
         self.backbone = Backbone(self.encoder.channels, tuple(g.stride for g, _ in self.heads))
         self.head = nn.ModuleList([CenterHead(self.backbone.out_channels, len(c))
