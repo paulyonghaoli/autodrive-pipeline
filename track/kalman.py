@@ -28,7 +28,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from track.frames import TRACKING_CLASSES, Dets
-from track.greedy import MAX_DIST
+from track.greedy import MAX_DIST, greedy_assignment
 
 # Noise, set before looking at any tracking result. Position: the detector's mean
 # translation error on val is 0.36 m (m5_split_heads, NDS's mATE); velocity: mAVE 0.40 m/s.
@@ -40,7 +40,15 @@ SIGMA_VEL_INIT = 10.0  # m/s, initial velocity uncertainty when velocity isn't m
 
 class KalmanTracker:
     def __init__(self, measure_velocity: bool = True, min_hits: int = 3, max_age: int = 2,
-                 max_dist: dict[str, float] | None = None):
+                 max_dist: dict[str, float] | None = None, assignment: str = "hungarian",
+                 output: str = "filtered"):
+        """assignment: "hungarian" (AB3DMOT) or "greedy" (track.greedy's, in descending
+        detection score). output: "filtered" (the posterior position and velocity) or
+        "detection" (the matched detection's own box). The non-defaults are the post-hoc
+        diagnostics in docs/results/tracking.md."""
+        if assignment not in ("hungarian", "greedy") or output not in ("filtered", "detection"):
+            raise ValueError((assignment, output))
+        self.assignment, self.output = assignment, output
         self.measure_velocity = measure_velocity
         self.min_hits, self.max_age = min_hits, max_age
         self.max_dist = max_dist or MAX_DIST
@@ -83,7 +91,9 @@ class KalmanTracker:
         cost = np.linalg.norm(dets.xyz[:, None, :2] - self.x[None, :, :2], axis=2)
         gated = (cost > limit[:, None]) | (dets.name[:, None] != self.cls[None, :])
         pairs = []
-        if cost.size:
+        if cost.size and self.assignment == "greedy":
+            pairs = greedy_assignment(np.where(gated, np.inf, cost))
+        elif cost.size:
             big = 1e6
             rows, cols = linear_sum_assignment(np.where(gated, big, cost))
             pairs = [(i, j) for i, j in zip(rows, cols) if not gated[i, j]]
@@ -126,9 +136,10 @@ class KalmanTracker:
         t = det_track
         show = (self.hits[t] >= self.min_hits) | (self.frame <= self.min_hits)
         out = dets.take(show)
-        out.xyz = out.xyz.copy()
-        out.xyz[:, :2] = self.x[t[show], :2]
-        out.vel = self.x[t[show], 2:].copy()
+        if self.output == "filtered":
+            out.xyz = out.xyz.copy()
+            out.xyz[:, :2] = self.x[t[show], :2]
+            out.vel = self.x[t[show], 2:].copy()
         out_ids = self.ids[t[show]]
 
         # Death

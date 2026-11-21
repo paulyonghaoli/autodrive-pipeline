@@ -1,4 +1,4 @@
-.PHONY: report report-figures setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures devkit-detection-fixtures ingest ingest-trainval samples m1 bench bench-plot mine detect-index detect-overfit detect detect-plot budget track track-eval devkit-tracking-fixtures viewer
+.PHONY: report report-figures setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures devkit-detection-fixtures ingest ingest-trainval samples m1 bench bench-plot mine detect-index detect-overfit detect detect-plot budget track track-eval track-report devkit-tracking-fixtures viewer
 
 # .env feeds make targets too (dbt reads DUCKDB_PATH from the environment)
 -include .env
@@ -128,6 +128,14 @@ track: ## M9: run a tracker over $(RUN)'s val detections, then the devkit tracki
 track-eval: ## M9: official devkit tracking metrics + per-scene counts for $(TRACKER)
 	$(DEVKIT_TRACK) python scripts/track_eval_devkit.py $(DATA_OUT)/track_runs/$(TRACKER)/results.json \
 		--version v1.0-trainval --dataroot $(TRACKVAL_ROOT)
+
+TRACK_RUNS ?= greedy kalman kalman-mh1 kalman-pos kalman-greedy kalman-detbox
+track-report: ## M9: scene-bootstrap intervals, paired differences, failure analysis and BEV gallery
+	uv run python -m track.bootstrap $(TRACK_RUNS) --paired kalman,greedy --paired kalman-mh1,greedy \
+		--paired kalman,kalman-pos --paired kalman-greedy,kalman --paired kalman-detbox,kalman \
+		--paired kalman-greedy,greedy --json $(DATA_OUT)/track_runs/bootstrap-all.json
+	NUSCENES_ROOT=$(TRACKVAL_ROOT) uv run python -m track.analysis greedy kalman \
+		--gallery docs/results/tracking_gallery --json $(DATA_OUT)/track_runs/analysis.json
 
 PORT ?= 8765
 viewer: ## browse docs, data, keyframes (lidar + cameras), runs and search: http://localhost:$(PORT)

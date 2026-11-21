@@ -36,7 +36,16 @@ def load(run_dir: Path) -> dict:
     d = run_dir / "devkit" if (run_dir / "devkit").is_dir() else run_dir
     counts = json.loads((d / "per_scene_counts.json").read_text())
     summary = json.loads((d / "metrics_summary.json").read_text())
-    return {"counts": counts, "summary": summary, "scenes": counts["scene_tokens"]}
+    # The devkit's scene order comes from a set, so it differs between runs: sort by token,
+    # so two runs' columns line up for a paired bootstrap.
+    order = np.argsort(counts["scene_tokens"], kind="stable")
+    for cc in counts["classes"].values():
+        for c in (cc or {}).get("counts", []):
+            for k, v in (c or {}).items():
+                c[k] = [v[i] for i in order]
+    scenes = [counts["scene_tokens"][i] for i in order]
+    counts["scene_tokens"] = scenes
+    return {"counts": counts, "summary": summary, "scenes": scenes}
 
 
 def class_arrays(cls_counts: dict) -> dict[str, np.ndarray]:

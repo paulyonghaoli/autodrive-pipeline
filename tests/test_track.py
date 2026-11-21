@@ -146,3 +146,31 @@ def test_track_scenes_submission_format():
 @pytest.mark.parametrize("yaw", [-3.0, -0.4, 0.0, 1.2, 3.1])
 def test_quaternion_round_trip(yaw):
     assert yaw_of(*quaternion(yaw)) == pytest.approx(yaw)
+
+
+def test_switch_kinds_and_gap_misses():
+    from track.analysis import gap_misses, switch_kinds
+    ev = {"pedestrian": {"scenes": {"s": [
+        {"t": 0, "type": "MATCH", "oid": "a", "hid": "1", "d": 0.1},
+        {"t": 0, "type": "MATCH", "oid": "b", "hid": "2", "d": 0.1},
+        {"t": 1, "type": "SWITCH", "oid": "a", "hid": "2", "d": 0.2},   # 2 was on b: swap
+        {"t": 1, "type": "MISS", "oid": "b", "hid": None, "d": None},
+        {"t": 2, "type": "SWITCH", "oid": "b", "hid": "3", "d": 0.2},   # 3 is new: rebirth
+    ]}}}
+    kinds = switch_kinds(ev, "pedestrian")
+    assert kinds == {("s", 1, "a"): "swap", ("s", 2, "b"): "rebirth"}
+    rows = [dict(e, scene="s") for e in ev["pedestrian"]["scenes"]["s"] if e["oid"]]
+    assert [(r["oid"], r["t"]) for r in gap_misses(rows)] == [("b", 1)]
+
+
+def test_kalman_greedy_assignment_prefers_the_high_score_detection():
+    """Hungarian minimises total distance, so a track can move onto a low-score duplicate
+    that's slightly closer; greedy in score order gives it to the confident detection."""
+    out_ids = {}
+    for assignment in ("hungarian", "greedy"):
+        tr = KalmanTracker(assignment=assignment, min_hits=1)
+        _, first = tr.step(dets([[0, 0]], [[0, 0]], ["car"]), 0.0)
+        out, ids = tr.step(dets([[1.0, 0], [0.1, 0]], [[0, 0]] * 2, ["car", "car"],
+                                scores=[0.9, 0.1]), DT)
+        out_ids[assignment] = ids[np.argmax(out.score)] == first[0]
+    assert out_ids == {"hungarian": False, "greedy": True}

@@ -15,6 +15,9 @@ Trackers (track.greedy, track.kalman):
               tracks started at and updated with the detector's velocity
   kalman-pos  kalman as AB3DMOT has it: position measured only, tracks start at zero velocity
   kalman-mh1  kalman with min_hits 1 (every matched track is output from its first keyframe)
+Post-hoc diagnostics (added after seeing kalman's result, not predictions):
+  kalman-greedy  kalman with greedy assignment in descending score instead of Hungarian
+  kalman-detbox  kalman outputting the matched detection's box, not the filtered state
 """
 
 import argparse
@@ -36,6 +39,9 @@ TRACKERS = {
     "kalman": lambda: KalmanTracker(),
     "kalman-pos": lambda: KalmanTracker(measure_velocity=False),
     "kalman-mh1": lambda: KalmanTracker(min_hits=1),
+    # post-hoc diagnostics, added after kalman's result (docs/results/tracking.md)
+    "kalman-greedy": lambda: KalmanTracker(assignment="greedy"),
+    "kalman-detbox": lambda: KalmanTracker(output="detection"),
 }
 
 
