@@ -18,6 +18,7 @@ Trackers (track.greedy, track.kalman):
 Post-hoc diagnostics (added after seeing kalman's result, not predictions):
   kalman-greedy  kalman with greedy assignment in descending score instead of Hungarian
   kalman-detbox  kalman outputting the matched detection's box, not the filtered state
+  kalman-greedy-mh1  both fixes the ablations pointed to: greedy assignment and min_hits 1
 """
 
 import argparse
@@ -42,6 +43,7 @@ TRACKERS = {
     # post-hoc diagnostics, added after kalman's result (docs/results/tracking.md)
     "kalman-greedy": lambda: KalmanTracker(assignment="greedy"),
     "kalman-detbox": lambda: KalmanTracker(output="detection"),
+    "kalman-greedy-mh1": lambda: KalmanTracker(assignment="greedy", min_hits=1),
 }
 
 

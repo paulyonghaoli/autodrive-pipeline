@@ -107,8 +107,8 @@ val; each ran once with constants fixed in the predictions file.
 ## Ablations: why the Kalman tracker loses
 
 Two single-change ablations were fixed in the predictions; two more were added **after**
-seeing kalman lose, to test a hypothesis each, and are labelled post-hoc. All paired against
-the run they change.
+seeing kalman lose, to test a hypothesis each, and a third combining the two fixes they
+pointed to. Those three are labelled post-hoc. All paired against the run they change.
 
 | run | the one change | AMOTA | vs | Δ AMOTA overall | Δ car | Δ pedestrian | Δ IDS |
 |---|---|---|---|---|---|---|---|
@@ -116,6 +116,7 @@ the run they change.
 | kalman-mh1 (pre-declared) | min_hits 1 | 0.474 | kalman | +0.005 | −0.002 | **+0.039** | +133 |
 | kalman-greedy (post-hoc) | greedy assignment in descending score instead of Hungarian | 0.479 | kalman | **+0.011 [+0.007, +0.015]** | **+0.037 [+0.035, +0.040]** | −0.003 [−0.004, −0.002] | −186 [−362, −83] |
 | kalman-detbox (post-hoc) | output the matched detection's box, not the filtered state | 0.467 | kalman | −0.002 [−0.005, +0.002] | −0.018 [−0.019, −0.016] | +0.000 | +147 [+49, +362] |
+| kalman-greedy-mh1 (post-hoc) | both fixes: greedy assignment and min_hits 1 | **0.489** | kalman | +0.020 [+0.013, +0.025] | +0.042 [+0.039, +0.045] | +0.039 [+0.033, +0.043] | −72 [−296, +13] |
 
 (kalman-mh1's Δ vs kalman are differences of the point estimates; against greedy it is
 −0.014 [−0.020, −0.008] overall, −0.002 [−0.004, −0.000] on pedestrians.)
@@ -147,10 +148,18 @@ What they show:
   filtered position is a little worse than the detection's (kalman-detbox improves AMOTP by
   0.024), but outputting the detection breaks more tracks (+272 fragmentations): the
   filtered state keeps a box near the track when the detection jitters.
-- **Even with greedy assignment it doesn't beat greedy:** kalman-greedy is −0.008
+- **With greedy assignment alone it still loses:** kalman-greedy is −0.008
   [−0.014, −0.001] against greedy, mostly pedestrians (−0.045, its min_hits 3), with cars
-  −0.008 and trailers +0.020. Untested and the obvious next run:
-  greedy assignment *and* min_hits 1.
+  −0.008 and trailers +0.020.
+- **With both fixes it ties.** kalman-greedy-mh1 (greedy assignment, min_hits 1, run after
+  everything above): AMOTA 0.489 [0.463, 0.507], against greedy +0.001 [−0.005, +0.007].
+  The two fixes account for the whole gap: +0.020 [+0.013, +0.025] over kalman, cars +0.042,
+  pedestrians +0.039. It is no better, though. Per class it trades bus +0.014 [+0.001, +0.027]
+  and truck +0.009 against motorcycle −0.028 [−0.063, +0.003], and it still has more identity
+  switches than greedy (836 vs 606, +230 [+1, +265], car 371 vs 209). Its AMOTP is 0.034
+  worse (0.851 vs 0.817 m); MOTA is equal (0.408 vs 0.407). On this detector, an untuned
+  constant-velocity filter buys nothing over projecting each detection back by its own
+  velocity.
 
 ## Failure analysis
 
@@ -303,7 +312,7 @@ identity-switch advantage on cars into a deficit.
 - The trackers weren't tuned, on val or anywhere else (no tracker-tuning split: the
   detector's train-scene predictions would be over-confident). Published trackers are tuned;
   some of the Kalman tracker's loss is untuned noise and gates.
-- The two post-hoc diagnostics were chosen after seeing the result; they explain it, they
+- The three post-hoc diagnostics were chosen after seeing the result; they explain it, they
   don't count as predictions.
 - 2 Hz keyframes only. The sweeps between keyframes (20 Hz lidar) aren't used; SimpleTrack
   reports +0.009 AMOTA from 10 Hz on val.

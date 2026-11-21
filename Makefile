@@ -129,11 +129,11 @@ track-eval: ## M9: official devkit tracking metrics + per-scene counts for $(TRA
 	$(DEVKIT_TRACK) python scripts/track_eval_devkit.py $(DATA_OUT)/track_runs/$(TRACKER)/results.json \
 		--version v1.0-trainval --dataroot $(TRACKVAL_ROOT)
 
-TRACK_RUNS ?= greedy kalman kalman-mh1 kalman-pos kalman-greedy kalman-detbox
+TRACK_RUNS ?= greedy kalman kalman-mh1 kalman-pos kalman-greedy kalman-detbox kalman-greedy-mh1
 track-report: ## M9: scene-bootstrap intervals, paired differences, failure analysis and BEV gallery
 	uv run python -m track.bootstrap $(TRACK_RUNS) --paired kalman,greedy --paired kalman-mh1,greedy \
 		--paired kalman,kalman-pos --paired kalman-greedy,kalman --paired kalman-detbox,kalman \
-		--paired kalman-greedy,greedy --json $(DATA_OUT)/track_runs/bootstrap-all.json
+		--paired kalman-greedy,greedy --paired kalman-greedy-mh1,greedy --json $(DATA_OUT)/track_runs/bootstrap-all.json
 	NUSCENES_ROOT=$(TRACKVAL_ROOT) uv run python -m track.analysis greedy kalman \
 		--gallery docs/results/tracking_gallery --json $(DATA_OUT)/track_runs/analysis.json
 
