@@ -13,7 +13,7 @@ A multi-sensor autonomous-driving data pipeline on full nuScenes (850 scenes, 2.
 
 Dagster orchestrates dlt → DuckDB → dbt for metadata, plain Python for the binary data, Parquet / WebDataset / Lance on local disk and S3 for training data, CLIP for search, and a CenterPoint-style pillar detector in plain PyTorch. One laptop: RTX 5090 Laptop GPU (24 GB), 32 GB WSL2 VM.
 
-**Status:** M1–M6 done. Best detector: 0.431 mAP / 0.542 NDS on nuScenes val. Plan and history: [docs/PLAN.md](docs/PLAN.md).
+**Status:** M1–M6 and M9 (tracking) done. Best detector: 0.431 mAP / 0.542 NDS on nuScenes val; tracking on it: 0.488 AMOTA. Plan and history: [docs/PLAN.md](docs/PLAN.md).
 
 ## Headline results
 
@@ -25,6 +25,7 @@ Every number links to the report that produced it. Predictions were written down
 | How do you sync 6 cameras and 5 radars to a spinning lidar? | Not by nearest timestamp (75% agreement with nuScenes' own pairing on the front cameras, [m1_nearest_vs_offset.md](docs/results/m1_nearest_vs_offset.md)). The lidar triggers each camera at a fixed offset; matching at that offset gives **100% agreement, p95 2.2 ms over all 850 logs** | [m1_sync.md](docs/results/m1_sync.md), [m3_ingest_trainval.md](docs/results/m3_ingest_trainval.md) |
 | Can you find "pedestrians crossing at night" (2.2% of keyframes)? | CLIP alone p@20 0.90, structured features 0.25, **hybrid 1.00 [0.84, 1.00]** | [m4_search_trainval.md](docs/results/m4_search_trainval.md) |
 | With a budget of 150 labeled scenes, does choosing beat random? | CLIP-mined scenes: **motorcycle AP +3.2 [+0.7, +6.0]** at equal mAP. Model-uncertainty scenes: **mAP +1.4 [+0.5, +2.3]**, from traffic cones nobody asked for. Bicycles: no strategy helped | [m5_budget_experiment.md](docs/results/m5_budget_experiment.md) |
+| Does tracking on top of the detector need a Kalman filter? | Not with a detector that predicts velocity: CenterPoint's greedy matcher **AMOTA 0.488 [0.463, 0.505]** beats an AB3DMOT-style Kalman tracker by 1.9 [1.2, 2.5] (paired), with half the ID switches. The detector's crowd failure carries into tracking: **pedestrian ID-switch rate 2.5× [2.0, 3.4] higher** with someone within 1 m | [tracking.md](docs/results/tracking.md) |
 | Why was pedestrian AP low, and what fixed it? | A failure gallery showed pedestrians lost in groups: two people in the same or a neighbouring 0.8 m heatmap cell. 0.4 m cells: **pedestrian AP 0.539 → 0.709 (+16.9 [+14.2, +19.8])**. Then split heads, 0.4 m for small classes and 0.8 m for vehicles: **mAP 0.384 → 0.431, NDS 0.514 → 0.542**. No amount of mined crowd data would have fixed a resolution limit | [m5_failure_gallery.md](docs/results/m5_failure_gallery.md), [m5_stride2.md](docs/results/m5_stride2.md), [m5_split_heads.md](docs/results/m5_split_heads.md) |
 
 Intervals are 95% scene bootstraps (val scenes resampled; keyframes within a scene are correlated), paired where two models are compared. That needs a metric cheap enough to run 1,000 times, so the nuScenes detection metric is reimplemented ([detect/metric.py](detect/metric.py)) and tested against the devkit to 1e-6.
@@ -146,6 +147,25 @@ Full nuScenes trainval: 850 scenes, 2.6M sensor captures, 1.13M scored boxes. Pi
 - **A hypothesis can fail while the change still wins.** Split heads were meant to bring construction vehicles back on 0.8 m cells; they didn't (0.061), but cars recovered their far range and motorcycles gained 6.8 AP, for the best mAP (0.431). Both are reported.
 - **Some classes don't respond to selection at this budget.** Bicycles and construction vehicles stayed near AP 0 for every strategy (the 700-scene ceiling reaches only 0.07–0.08 without copy-paste augmentation).
 
+## M9 results: 3D multi-object tracking
+
+Two trackers on the split-head detector's val detections, scored with the official nuScenes tracking evaluation (nuscenes-devkit `TrackingEval`, not a reimplementation). Intervals: a scene bootstrap rebuilt from the devkit's own per-scene counts, which reproduces its metrics to 1e-9 at weight 1. Full write-up: [tracking.md](docs/results/tracking.md); predictions first: [tracker_predictions.md](docs/notes/tracker_predictions.md).
+
+| Result | Number | Source |
+|---|---|---|
+| CenterPoint-style greedy tracker (velocity back-projection, per-class gates) | **AMOTA 0.488 [0.463, 0.505]**, AMOTP 0.82 m, MOTA 0.41, 606 ID switches; car 0.771, pedestrian 0.728, bicycle 0.166 | [tracking.md](docs/results/tracking.md) |
+| AB3DMOT-style Kalman tracker (Hungarian, min_hits 3, max_age 2) | AMOTA 0.469, paired −0.019 [−0.025, −0.012]; 908 ID switches | [tracking.md](docs/results/tracking.md) |
+| Why the filter loses (single-change ablations) | min_hits 3: pedestrians −3.9 AMOTA; Hungarian without scores: cars −3.7 and +212 switches; AB3DMOT's zero-velocity start: cars −8.6 at 2 Hz | [tracking.md](docs/results/tracking.md#ablations-why-the-kalman-tracker-loses) |
+| Crowds → ID switches | pedestrian switch rate 1.91% within 1 m of another vs 0.76% beyond 2 m (2.5× [2.0, 3.4]) | [tracking.md](docs/results/tracking.md#crowds-the-detectors-pedestrian-problem-becomes-identity-switches) |
+| Lost tracks → occlusion | 88% of car misses inside a track's span have ≤ 5 lidar points (27% of matched cars) | [tracking.md](docs/results/tracking.md#lost-tracks-occlusion) |
+| Placement | CenterPoint's VoxelNet pipeline 0.637 val; SimpleTrack 0.687, Poly-MOT 0.731 on CenterPoint detections. The gap is mostly the detector | [tracking.md](docs/results/tracking.md#against-published-results) |
+
+### What was learned
+- **With a velocity head, matching is the easy part.** CenterPoint projects each detection back by its own predicted velocity and matches greedily; a Kalman filter on top didn't help without tuning, and AB3DMOT's own defaults hurt at nuScenes' 2 Hz.
+- **Hungarian isn't automatically better than greedy.** Minimising total distance ignores detection confidence, so a track can move onto a closer low-score detection. Greedy in score order gave cars 3.7 AMOTA back and 212 fewer switches.
+- **Failures carry across stages.** The 0.4 m head fixed most of the detector's crowd problem, but what's left is the main source of pedestrian ID switches, and most of those are tracks lost and re-born, not two people trading ids.
+- **Read the metric's mechanics.** AMOTP scores every recall threshold a tracker never reaches at 2 m, so a tracker that hides new tracks looks worse at localization when it's really worse at recall.
+
 ## Reproduce
 ```bash
 make setup s3-up check   # once; see docs/SETUP.md
@@ -163,6 +183,9 @@ make mine                   # CLIP-embed 205k keyframe images (~10 min), the sea
 make detect STRIDE=split RUN=tv-baseline-700-split   # 700 scenes, 20 epochs (~3 h); slices, gallery
 make budget                 # the 150-scene labeling-budget experiment, ~1.5 h (8 training runs of ~11 min)
 make detect-plot            # the per-class AP chart
+make devkit-tracking-fixtures   # M9: devkit golden test fixture (mini_val)
+make track TRACKER=greedy       # M9: track val detections, then the devkit eval (~20 min); also kalman, kalman-mh1, kalman-pos
+make track-report               # M9: bootstrap intervals, paired differences, failure analysis, BEV gallery
 
 make viewer                 # http://localhost:8765, for whichever dataset .env points at
 ```
@@ -177,6 +200,7 @@ Timings: on an RTX 3060 laptop under WSL2 (~7 GB VM), `make ingest` (mini) takes
 | `bench/` | Data-loader benchmark harness, configs, results (M2) |
 | `mining/` | Scenario features, embeddings, search, sampling (M4) |
 | `detect/` | Pillar detector, training, our nuScenes detection metric, scene selection, paired bootstrap, failure gallery (M5) |
+| `track/` | 3D multi-object trackers (CenterPoint greedy, AB3DMOT-style Kalman), tracking scene bootstrap, failure analysis (M9) |
 | `viewer/` | Local, read-only browser for docs, data, keyframes, runs and search (`make viewer`) |
 | `scripts/` | Environment check, S3 init, devkit fixtures, trainval download/extract, the budget experiment |
 | `labs/` | Tutorial lab code (e.g. the naive DataLoader baseline) |
