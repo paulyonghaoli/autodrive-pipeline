@@ -121,6 +121,17 @@ pointed to. Those three are labelled post-hoc. All paired against the run they c
 (kalman-mh1's Δ vs kalman are differences of the point estimates; against greedy it is
 −0.014 [−0.020, −0.008] overall, −0.002 [−0.004, −0.000] on pedestrians.)
 
+Every variant against greedy, on the same resampled scenes (`track.bootstrap --paired <run>,greedy`):
+
+| tracker | AMOTA | Δ AMOTA vs greedy | Δ car | Δ pedestrian | Δ IDS |
+|---|---|---|---|---|---|
+| kalman | 0.469 | −0.019 [−0.025, −0.012] | −0.046 [−0.049, −0.042] | −0.042 [−0.046, −0.036] | +302 [+124, +436] |
+| kalman-pos (pre-declared) | 0.445 | −0.043 [−0.048, −0.037] | −0.132 [−0.136, −0.128] | −0.046 [−0.049, −0.042] | +878 [+545, +1042] |
+| kalman-mh1 (pre-declared) | 0.474 | −0.014 [−0.020, −0.008] | −0.047 [−0.050, −0.044] | −0.002 [−0.004, −0.000] | +435 [+182, +490] |
+| kalman-greedy (post-hoc) | 0.479 | −0.008 [−0.014, −0.001] | −0.008 [−0.011, −0.005] | −0.045 [−0.048, −0.040] | +116 [−82, +204] |
+| kalman-detbox (post-hoc) | 0.467 | −0.021 [−0.027, −0.014] | −0.063 [−0.067, −0.060] | −0.041 [−0.045, −0.036] | +449 [+262, +714] |
+| kalman-greedy-mh1 (post-hoc) | 0.489 | +0.001 [−0.005, +0.007] | −0.004 [−0.006, −0.001] | −0.003 [−0.005, −0.001] | +230 [+1, +265] |
+
 What they show:
 
 - **Velocity from the detector is the difference between working and not working on cars.**

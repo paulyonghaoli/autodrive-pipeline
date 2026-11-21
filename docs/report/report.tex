@@ -54,7 +54,10 @@ interval comes from an analysis chosen after the results, and the gain does not 
 correction for the 21 comparisons made. (4)~\emph{What does failure analysis buy?} It traced
 low pedestrian AP to a resolution limit, two people in one 0.8\,m heatmap cell, which no
 amount of extra data could fix. Halving the cell size raised pedestrian AP from 0.539 to
-0.709, and split heads brought the detector to 0.431 mAP / 0.542 NDS on nuScenes val.
+0.709, and split heads brought the detector to 0.431 mAP / 0.542 NDS on nuScenes val. On top
+of it, CenterPoint's greedy tracker reaches 0.488 AMOTA \ci{0.463}{0.505}, ahead of an
+AB3DMOT-style Kalman tracker, and pedestrian identity switches are 2.5$\times$ as frequent
+in crowds.
 Predictions were written before each experiment, misses are reported, and every interval is
 a scene-level bootstrap.
 \end{abstract}
@@ -92,6 +95,9 @@ in a 32\,GB virtual machine. The contributions are findings, not methods:
     scene-bootstrap intervals. The pre-registered prediction failed, and the report says so.
   \item \textbf{Failure analysis (\S\ref{sec:failures}).} The largest single gain in the
     project came from a model change that failure analysis identified, not from more data.
+  \item \textbf{Tracking (\S\ref{sec:tracking}).} Two trackers on the detector, scored with
+    the official devkit and scene-bootstrap intervals rebuilt from its per-scene counts;
+    ablations explain why the textbook Kalman tracker lost to CenterPoint's greedy matcher.
 \end{itemize}
 
 The study is deliberately small: one dataset, one machine, short training schedules, and
@@ -675,6 +681,74 @@ A data engine needs a step that asks whether the failure is a data problem at al
 % src: m5_stride2.md (+16.9); m5_budget_experiment.md paired pedestrian rows (-0.8 / -2.2 / +1.3)
 
 % ===========================================================================
+\section{From detection to tracking}\label{sec:tracking}
+
+The best detector's val detections were fed to two trackers and scored with the official
+nuScenes tracking evaluation (nuscenes-devkit 1.2.0 \texttt{TrackingEval}, unchanged):
+AMOTA, the mean over 40 recall levels of a recall-normalized MOTA~\citep{weng2020ab3dmot},
+plus AMOTP and the CLEAR MOT counts~\citep{bernardin2008clear}, over the 7 tracking classes.
+Predictions were written before either tracker ran on val, and neither was tuned.
+% src: docs/results/tracking.md (header, Method); docs/notes/tracker_predictions.md
+
+\paragraph{Trackers.} \emph{Greedy} is CenterPoint's~\citep{yin2021centerpoint}: each
+detection is moved back by its own predicted velocity, then matched greedily, in descending
+score, to the nearest track of its class within a per-class limit (1\,m for pedestrians,
+4\,m for cars); constants from the authors' code. \emph{Kalman} follows
+AB3DMOT~\citep{weng2020ab3dmot}: a constant-velocity Kalman filter per track, Hungarian
+assignment on centre distance, a track shown after 3 hits and deleted after 2 misses. It
+works in bird's-eye view, starts tracks at the detector's velocity and measures it.
+% src: docs/results/tracking.md ("The trackers")
+
+\paragraph{Intervals from the devkit.} The devkit scores each scene separately and merges
+the results. Keeping each scene's counts at each recall threshold (asserted to sum to the
+devkit's totals) lets every metric be recomputed for any resampling of scenes; at weight 1
+this reproduces the devkit's numbers to $10^{-9}$. The 40 thresholds stay at their full-val
+values in each replicate.
+% src: docs/results/tracking.md (Method); tests/test_track_devkit.py
+
+\paragraph{Result.} Greedy reaches \textbf{AMOTA 0.488} \ci{0.463}{0.505} (car 0.771,
+pedestrian 0.728, bicycle 0.166; the classes fall in the detector's AP order) with 606
+identity switches. Kalman reaches 0.469, a paired difference of $-0.019$
+\ci{-0.025}{-0.012}, with 908 switches. Single-change ablations account for the gap
+(Figure~\ref{fig:tracking}). Showing a track only after 3 hits hides its first second at
+nuScenes' 2\,Hz (0.2\,s at KITTI's 10\,Hz, where the default was set) and costs pedestrians
+3.9 AMOTA. The Hungarian assignment ignores detection scores, so a car's track can move to a
+closer low-score detection: with greedy assignment in the same filter, cars gain 3.7 AMOTA
+and lose 212 switches. Chiu et al.\ found greedy ahead of Hungarian on nuScenes
+too~\citep{chiu2020probabilistic}. AB3DMOT's own zero-velocity start puts a 10\,m/s car 5\,m
+from its prediction after one keyframe, past the 4\,m gate: $-8.6$ AMOTA on cars. With both
+fixes, chosen after the result, the filter ties greedy: 0.489, $+0.001$ \ci{-0.005}{+0.007}.
+A Kalman filter adds nothing to a detector that predicts velocity, as the CenterPoint
+authors argue~\citep{yin2021centerpoint}.
+% src: docs/results/tracking.md (Headline, Per class, Ablations, "Every variant against greedy")
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/tracking_variants.pdf}
+\caption{AMOTA of each Kalman variant minus greedy's, with 95\% paired scene-bootstrap
+intervals (\texttt{tracking.md}). \emph{pos}: AB3DMOT as published (position only, zero
+initial velocity); \emph{mh1}: shown from the first hit; \emph{greedy}: greedy assignment
+in score order; \emph{detbox}: output the detection's box, not the filtered state.}
+\label{fig:tracking}
+\end{figure}
+
+\paragraph{Failures carry across stages.} The detector's crowd problem
+(\S\ref{sec:failures}) reappears as identity switches: a pedestrian with another within
+1\,m is in a switch 2.5$\times$ \ci{2.0}{3.4} as often as one with nobody within 2\,m
+(1.91\% against 0.76\% of boxes). Most pedestrian switches (198 of 314) are a track lost
+and restarted, not two people trading identities. And 88\% of cars missed in the middle of
+a track have $\le$5 lidar points or no annotation with points, against 27\% of matched cars:
+lost tracks are mostly occlusion.
+% src: docs/results/tracking.md (Failure analysis)
+
+\paragraph{Placement.} On val, CenterPoint's VoxelNet pipeline reaches 0.637
+AMOTA~\citep{yin2021centerpoint}, and trackers built on its detections reach
+0.687--0.731~\citep{pang2021simpletrack,wang2021immortal,li2023polymot}. Our detector is
+0.07 mAP below even the CenterPoint pillar model~\citep{centerpoint_repo}; most of the
+gap is the detector, not the tracker.
+% src: docs/results/tracking.md ("Against published results")
+
+% ===========================================================================
 \section{Limitations}\label{sec:limits}
 
 \begin{itemize}\setlength{\itemsep}{1pt}
@@ -702,6 +776,10 @@ A data engine needs a step that asks whether the failure is a data problem at al
 \item \textbf{Weak labels for search.} Scene-level weather and lighting labels, partly
   satisfied by construction for the hybrid method (\S\ref{sec:search}); no human review of
   returned frames.
+\item \textbf{Tracking: val only, untuned, 2\,Hz.} No test-server submission, no tracker
+  tuning (there is no clean tuning split), keyframes only (the 20\,Hz sweeps between them
+  are unused). Three of the ablations were chosen after the result.
+  % src: docs/results/tracking.md, Caveats
 \item \textbf{The metric is our own.} It matches the devkit to $10^{-6}$ on synthetic
   predictions for nuScenes-mini val; it has not been compared with the devkit on full
   trainval predictions.

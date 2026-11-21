@@ -9,6 +9,7 @@ Every number plotted comes from a file already in the repo:
   trainval runs; skipped (the committed PDF is kept) when they aren't on this machine.
 - budget_paired.pdf: the paired-difference table in docs/results/m5_budget_experiment.md.
 - crowd_recall.pdf: the recall tables in docs/results/m5_stride2.md and m5_split_heads.md.
+- tracking_variants.pdf: the "every variant against greedy" table in docs/results/tracking.md.
 The report builds from the committed PDFs; this script is only needed to redraw them.
 """
 
@@ -153,6 +154,33 @@ def crowd_recall():
     print(OUT / "crowd_recall.pdf")
 
 
+def tracking_variants():
+    rows = table_after((RESULTS / "tracking.md").read_text(), "| tracker | AMOTA | Δ AMOTA vs greedy")
+    panels = [("all classes", 2), ("car", 3), ("pedestrian", 4)]
+    fig, axes = plt.subplots(1, 3, figsize=(6.8, 2.6), sharey=True)
+    labels = [r[0].replace(" (pre-declared)", "").replace(" (post-hoc)", "") for r in rows]
+    for ax, (title, col) in zip(axes, panels):
+        for i, r in enumerate(rows):
+            d, lo, hi = nums(r[col])
+            color = ORANGE if "post-hoc" in r[0] else BLUE
+            ax.plot([100 * lo, 100 * hi], [i, i], color=color, linewidth=2,
+                    solid_capstyle="round")
+            ax.plot(100 * d, i, "o", color=color, markersize=5, markeredgecolor="white")
+        ax.axvline(0, color=MUTED, linewidth=0.8)
+        ax.set_title(title, fontsize=8, color=INK)
+        style(ax)
+    axes[0].set_yticks(range(len(rows)), labels)
+    axes[0].invert_yaxis()
+    fig.supxlabel("AMOTA difference from greedy, points (95% paired scene-bootstrap interval)",
+                  color=MUTED, fontsize=8)
+    handles = [plt.Line2D([], [], marker="o", color=c, linewidth=2, label=t)
+               for c, t in ((BLUE, "run as predicted"), (ORANGE, "post-hoc"))]
+    fig.legend(handles=handles, frameon=False, fontsize=7, ncol=2, loc="upper center")
+    fig.tight_layout(rect=(0, 0, 1, 0.92))
+    fig.savefig(OUT / "tracking_variants.pdf")
+    print(OUT / "tracking_variants.pdf")
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     plt.rcParams.update({"font.family": "DejaVu Sans", "pdf.fonttype": 42})
@@ -160,3 +188,4 @@ if __name__ == "__main__":
     ap_by_head()
     budget_paired()
     crowd_recall()
+    tracking_variants()

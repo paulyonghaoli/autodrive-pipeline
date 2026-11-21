@@ -1,7 +1,8 @@
 # Technical report
 
 `report.tex` is a short technical report on this repository's results: sensor sync, data
-loading, scenario mining, the labeling-budget experiment and the failure-analysis fix.
+loading, scenario mining, the labeling-budget experiment, the failure-analysis fix and
+tracking on top of the detector.
 `report.pdf` is the built copy.
 
 ## Build
