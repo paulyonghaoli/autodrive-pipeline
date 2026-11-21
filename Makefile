@@ -1,4 +1,4 @@
-.PHONY: report report-figures setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures devkit-detection-fixtures ingest ingest-trainval samples m1 bench bench-plot mine detect-index detect-overfit detect detect-plot budget viewer
+.PHONY: report report-figures setup check s3-up s3-down test lint dbt-parse dagster devkit-notebook devkit-fixtures devkit-detection-fixtures ingest ingest-trainval samples m1 bench bench-plot mine detect-index detect-overfit detect detect-plot budget track track-eval devkit-tracking-fixtures viewer
 
 # .env feeds make targets too (dbt reads DUCKDB_PATH from the environment)
 -include .env
@@ -38,6 +38,13 @@ devkit-notebook:  ## Jupyter with nuscenes-devkit, isolated from the project env
 
 devkit-fixtures:  ## reference projections from the devkit, for the golden test
 	$(DEVKIT) python scripts/make_devkit_fixtures.py
+
+# The tracking eval needs motmetrics, which devkit 1.2.0's tracking code pins to 1.4.0
+DEVKIT_TRACK := uv run --isolated --no-project --python 3.11 --with nuscenes-devkit==1.2.0 \
+	--with motmetrics==1.4.0 --with "pandas<2.2" --with "numpy<2"
+
+devkit-tracking-fixtures: ## noisy mini_val tracks scored by the devkit, for the tracking golden test
+	$(DEVKIT_TRACK) python scripts/track_eval_devkit.py --fixture
 
 devkit-detection-fixtures: ## devkit detection scores for the metric golden test, + detect/splits.json
 	$(DEVKIT) python scripts/make_detection_fixtures.py
@@ -109,6 +116,18 @@ detect-plot: ## M5: per-class AP of the three heads chart in docs/results
 
 budget: ## M5: the 150-scene labeling-budget experiment, ~1.5 h (scripts/budget_experiment.sh)
 	scripts/budget_experiment.sh $(DATA_OUT)/budget
+
+# M9 tracking, on trainval: TRACKVAL_ROOT is the trainval dataset root (the devkit loads its
+# metadata; .env may point at mini)
+TRACKER ?= greedy
+TRACKVAL_ROOT ?= $(HOME)/data/nuscenes-trainval
+track: ## M9: run a tracker over $(RUN)'s val detections, then the devkit tracking eval
+	uv run python -m track.run --detections $(RUN) --tracker $(TRACKER)
+	$(MAKE) track-eval TRACKER=$(TRACKER)
+
+track-eval: ## M9: official devkit tracking metrics + per-scene counts for $(TRACKER)
+	$(DEVKIT_TRACK) python scripts/track_eval_devkit.py $(DATA_OUT)/track_runs/$(TRACKER)/results.json \
+		--version v1.0-trainval --dataroot $(TRACKVAL_ROOT)
 
 PORT ?= 8765
 viewer: ## browse docs, data, keyframes (lidar + cameras), runs and search: http://localhost:$(PORT)
