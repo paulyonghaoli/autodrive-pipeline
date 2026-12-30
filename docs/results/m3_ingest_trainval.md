@@ -15,7 +15,7 @@ Database: `$DATA_OUT/trainval.duckdb` (1.4 GB).
 | time sync over all LIDAR_TOP sweeps | | 3 min 2 s (331,886 sweeps) |
 | detection index | 0.4 s | 21 s; 889 keyframes near a scene start have < 10 sweeps |
 
-## Camera trigger offsets hold across all 850 logs
+## Camera trigger offsets hold across all 850 scenes
 
 | Camera | offset, mini | offset, trainval | residual p50 / p95 / max (trainval) | keyframe agreement |
 |---|---|---|---|---|

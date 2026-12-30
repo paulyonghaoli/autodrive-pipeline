@@ -13,7 +13,7 @@ run lands.
    is the problem, not time.
 2. **dbt at 85× the rows:** all 67+ tests still pass. Staging models are views; the
    intermediate tables take seconds in DuckDB.
-3. **Camera trigger offsets across 850 logs, both cities:** the six offsets hold to within
+3. **Camera trigger offsets across 850 scenes, both cities:** the six offsets hold to within
    ~1 ms of mini's values on the same vehicle setup; p95 residual stays under 3 ms. Risk: a
    few logs with a different offset (firmware or timing changes); if so, per-log offsets.
 4. **Extraction:** lidar files ≈ 230 GB, keyframe cameras ≈ 37 GB, every expected file
@@ -53,7 +53,7 @@ run lands.
 |---|---|---|---|
 | 1 | dlt load 10–25 min, 6–10 GB peak | 11 min 13 s, 12.0 GB peak | time right; memory 20% over |
 | 2 | dbt tests pass at 85× | 66 / 66 pass, models in 11 s | right |
-| 3 | camera offsets within ~1 ms of mini, p95 < 3 ms | offsets within 0.4 ms of mini, p95 2.2 ms, 100% keyframe agreement over 850 logs | right; no per-log drift at all |
+| 3 | camera offsets within ~1 ms of mini, p95 < 3 ms | offsets within 0.4 ms of mini, p95 2.2 ms, 100% keyframe agreement over 850 scenes | right; no per-log drift at all |
 | 5 | trainval training 45–70 samples/s, data wait 15–35% | 77 samples/s, data wait 1% (pilot: 212 scenes on disk, 12 workers, cold lidar reads) | wrong, pessimistic: the mini overfit's 28% wait came from 10-step epochs restarting the loader's prefetch, not from loading cost (~15 ms per sample on one core) |
 | 6 | baseline mAP 0.35–0.45, NDS 0.45–0.55; car 0.75–0.82, pedestrian 0.60–0.75, bicycle and construction vehicle < 0.15 | mAP 0.384, NDS 0.514; car 0.796, pedestrian 0.539, bicycle 0.073, construction vehicle 0.083 (20 epochs, 1 h 57 min at 80 samples/s, 1% data wait) | right, except pedestrian: 6 points under the range |
 | 7 | pedestrians lose more than cars between the 2 m and 0.5 m match thresholds (the 0.8 m cell) | baseline AP at 0.5 / 1 / 2 / 4 m: pedestrian 0.509 / 0.524 / 0.544 / 0.580, car 0.680 / 0.799 / 0.841 / 0.862. Pedestrian drops 3.5 points from 2 m to 0.5 m; car drops 16 | wrong: pedestrian localization is fine. Their AP is low even at 4 m, so they're missed or scored low, not placed badly. Cars lose at 0.5 m because a 4.5 m box's center is harder to pin down |
