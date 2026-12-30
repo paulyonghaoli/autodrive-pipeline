@@ -201,10 +201,13 @@ Timings: on an RTX 3060 laptop under WSL2 (~7 GB VM), `make ingest` (mini) takes
 | `scripts/` | Environment check, S3 init, devkit fixtures, trainval download/extract, the budget experiment |
 | `docs/results/` | Generated reports, one per pipeline stage |
 
+## License
+The code is licensed under [Apache-2.0](LICENSE). The nuScenes dataset is not included; it and anything derived from it (gallery plots, result tables and charts) are under CC BY-NC-SA 4.0 and the nuScenes Terms of Use, and may only be used non-commercially.
+
 ## Data
 Uses [nuScenes](https://www.nuscenes.org) by Motional: mini for M1–M2 and tests, full trainval from M3. Neither is included. Register at nuscenes.org, accept the [Terms of Use](https://www.nuscenes.org/terms-of-use) (CC BY-NC-SA 4.0 plus Motional's dataset terms, non-commercial), download it yourself and set `NUSCENES_ROOT` in `.env`. Derived data (samples, QA images, fixtures) is written to `DATA_OUT`, outside the repo.
 
-**Attribution.** This is an independent, non-commercial project, not affiliated with or endorsed by Motional. The camera images in `docs/results/gallery*/` are nuScenes images with boxes and plots drawn over them (modified); they are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), not under the code's license. Result tables and charts derived from nuScenes are likewise subject to the nuScenes terms. If you use the dataset, cite:
+**Attribution.** This is an independent, non-commercial project, not affiliated with or endorsed by Motional. The gallery images in `docs/results/*gallery*/` are bird's-eye-view plots of nuScenes lidar points and boxes, with no camera imagery; they are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), not under the code's license. Result tables and charts derived from nuScenes are likewise subject to the nuScenes terms. If you use the dataset, cite:
 
 ```bibtex
 @inproceedings{caesar2020nuscenes,

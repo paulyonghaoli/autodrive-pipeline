@@ -8,7 +8,7 @@ score at 2 m, per class, in the keyframe's ego frame. Writes:
     recall by distance to the nearest other pedestrian (the crowd question);
   - for each slice (night pedestrians, crowds, far range, rare classes, rain), the val
     scenes with the lowest recall on it, and for each one image: the worst keyframe in
-    bird's-eye view next to the camera that sees the most of its misses.
+    bird's-eye view.
 A real data engine turns these pages into the next round's mining queries.
 """
 
@@ -26,26 +26,22 @@ from dotenv import load_dotenv
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Polygon
-from PIL import Image
 
-from autodrive.frames import inv_se3, project, se3
 from detect.boxes import CLASS_RANGE, CLASSES
 from detect.data import load_points
 from detect.report import load_run
 
 MATCH_M = 2.0
 IMAGE_NOTICE = (
-    "> **Images:** each JPEG here is a nuScenes camera image and lidar bird's-eye view with "
-    "boxes drawn over it (modified from [nuScenes](https://www.nuscenes.org), Caesar et al., "
-    "CVPR 2020, © Motional). Licensed under "
+    "> **Images:** each JPEG here is a bird's-eye-view plot of nuScenes lidar points and boxes "
+    "(derived from [nuScenes](https://www.nuscenes.org), Caesar et al., CVPR 2020, © Motional); "
+    "no camera imagery. Licensed under "
     "[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) and the "
     "[nuScenes Terms of Use](https://www.nuscenes.org/terms-of-use), not under the "
     "repository's code license. Non-commercial use only.")
 DIST_BINS = [0, 10, 20, 30, 40, 50]
 PTS_BINS = [1, 6, 21, 101, np.inf]  # 1–5, 6–20, 21–100, > 100
 NEIGHBOUR_BINS = [0, 1, 2, np.inf]
-CAMERAS = ["CAM_FRONT", "CAM_FRONT_RIGHT", "CAM_BACK_RIGHT", "CAM_BACK", "CAM_BACK_LEFT",
-           "CAM_FRONT_LEFT"]
 SHOWN = ["car", "pedestrian", "bicycle", "motorcycle", "construction_vehicle", "traffic_cone"]
 RARE = {CLASSES.index(c) for c in ("bicycle", "motorcycle", "construction_vehicle")}
 PED = CLASSES.index("pedestrian")
@@ -206,41 +202,9 @@ def worst_scenes(fr: list[dict], frame_ok, box_ok, n: int, min_boxes: int = 20) 
     return sorted(rows, key=lambda r: r["recall"])[:n]
 
 
-def cameras(con, token: str) -> dict[str, dict]:
-    rows = con.execute("""
-        select f.channel, f.filename, f.width, f.height, c.camera_intrinsic,
-               c.tx, c.ty, c.tz, c.qw, c.qx, c.qy, c.qz,
-               p.tx, p.ty, p.tz, p.qw, p.qx, p.qy, p.qz
-        from intermediate.int_sensor_frames f
-        join staging.stg_calibrated_sensor c using (calibrated_sensor_token)
-        join staging.stg_ego_pose p using (ego_pose_token)
-        where f.sample_token = ? and f.is_key_frame and f.modality = 'camera'""",
-                       [token]).fetchall()
-    return {r[0]: {"file": r[1], "w": r[2], "h": r[3], "K": np.array(r[4]),
-                   "T_ego_cam": se3(r[5:8], r[8:12]), "T_global_ego": se3(r[12:15], r[15:19])}
-            for r in rows}
-
-
-def to_cam(cam: dict, T_global_key: np.ndarray, pts: np.ndarray) -> np.ndarray:
-    T = inv_se3(cam["T_ego_cam"]) @ inv_se3(cam["T_global_ego"]) @ T_global_key
-    return pts @ T[:3, :3].T + T[:3, 3]
-
-
-def render(f: dict, sel: np.ndarray, con, root: Path, path: Path, title: str) -> None:
-    T_key = np.asarray(f["row"]["T_global_ego"], dtype=np.float64).reshape(4, 4)
-    cams = cameras(con, f["token"])
+def render(f: dict, sel: np.ndarray, root: Path, path: Path, title: str) -> None:
     missed = ~f["found"] & sel
-
-    def visible(cam, boxes):
-        if len(boxes) == 0:
-            return np.zeros(0, bool)
-        c = to_cam(cam, T_key, boxes[:, :3])
-        return project(c, cam["K"], cam["w"], cam["h"]).mask
-
-    cam_name = max(CAMERAS, key=lambda ch: int(visible(cams[ch], f["gt"][missed]).sum())
-                   if ch in cams else -1)
-    cam = cams[cam_name]
-    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(18, 7.2), width_ratios=[1, 1.6])
+    fig, ax = plt.subplots(figsize=(9, 9.4))
     pts = load_points(f["row"], root, 3)
     pts = pts[(np.abs(pts[:, 0]) < 52) & (np.abs(pts[:, 1]) < 52)]
     ax.scatter(pts[:, 0], pts[:, 1], s=0.05, c="0.55", rasterized=True)
@@ -259,23 +223,7 @@ def render(f: dict, sel: np.ndarray, con, root: Path, path: Path, title: str) ->
     ax.legend(loc="lower left", fontsize=8, framealpha=0.9)
     ax.set_title("bird's-eye view, keyframe + 2 sweeps", fontsize=10)
 
-    ax2.imshow(Image.open(root / cam["file"]))
-    for boxes, color, ls, _ in styles:
-        for b in boxes:
-            c = to_cam(cam, T_key, corners(b))
-            if (c[:, 2] < 1).any():
-                continue
-            uv = c @ cam["K"].T
-            uv = uv[:, :2] / uv[:, 2:]
-            if not ((uv[:, 0] > 0) & (uv[:, 0] < cam["w"]) & (uv[:, 1] > 0)
-                    & (uv[:, 1] < cam["h"])).any():
-                continue
-            for a, b2 in [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
-                          (0, 4), (1, 5), (2, 6), (3, 7)]:
-                ax2.plot(uv[[a, b2], 0], uv[[a, b2], 1], color=color, ls=ls, lw=1.1)
-    ax2.set_xlim(0, cam["w"]), ax2.set_ylim(cam["h"], 0), ax2.axis("off")
-    ax2.set_title(cam_name, fontsize=10)
-    fig.suptitle(title, fontsize=11)
+    fig.suptitle(title, fontsize=10, wrap=True)
     fig.tight_layout()
     fig.savefig(path, dpi=80)
     plt.close(fig)
@@ -308,10 +256,9 @@ def main(argv=None) -> None:
           "with < 20 boxes show only the count."), ""]
     md += tables(fr)
     md += ["", "## Worst val scenes per slice", "",
-           ("Each image is the scene's keyframe with the most misses in the slice. Left: lidar "
-           "from above (ego at the origin, facing right). Right: the camera that sees most "
-           "of those misses. Green = found, red = missed in this slice, orange = missed "
-           "otherwise, dashed blue = false positive."), ""]
+           ("Each image is the scene's keyframe with the most misses in the slice, as lidar seen "
+           "from above (ego at the origin, facing right). Green = found, red = missed in this "
+           "slice, orange = missed otherwise, dashed blue = false positive."), ""]
     for name, (frame_ok, box_ok) in SLICES.items():
         md += [f"### {name}", "", "| scene | recall | boxes | description |", "|---|---|---|---|"]
         worst = worst_scenes(fr, frame_ok, lambda f, b=box_ok: b(f), args.per_slice)
@@ -320,7 +267,7 @@ def main(argv=None) -> None:
             md.append(f"| {w['scene']} | {w['recall']:.2f} | {w['boxes']} | {w['description']} |")
             slug = "".join(ch if ch.isalnum() else "_" for ch in name.split(" (")[0])
             img = out / f"{slug}_{w['scene']}.jpg"
-            render(w["frame"], w["sel"], con, root, img,
+            render(w["frame"], w["sel"], root, img,
                    f"{name}: {w['scene']} (scene recall {w['recall']:.2f}) — {w['description']}")
             imgs.append(f"![{w['scene']}]({img.name})")
         md += [""] + imgs + [""]

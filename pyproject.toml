@@ -3,6 +3,7 @@ name = "autodrive-pipeline"
 version = "0.1.0"
 description = "Multi-sensor AV data pipeline, data-loader benchmark, and scenario mining on nuScenes"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "numpy>=2",
