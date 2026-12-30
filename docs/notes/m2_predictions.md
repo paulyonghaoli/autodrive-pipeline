@@ -1,6 +1,6 @@
 # M2 predictions (written before any real suite ran)
 
-Date written: 2026-10-27 · Base commit: e5ceebf
+Date written: 2026-10-27 · Base commit: ca0a377
 (Edited 2026-12-30 for wording and commit IDs; no prediction or score was changed.)
 
 Committed before the first `bench.run` that isn't `smoke`. The misses are the useful
@@ -112,7 +112,7 @@ format is."
 
 ## Scorecard (added 2026-10-28, after the runs; nothing above was edited)
 Sources: `bench/results/baseline-cold-20261027-215950.jsonl` and
-`fetch_vs_prep-cold-20261027-223633.jsonl` (harness at 8a15a68; reports in `docs/results/`).
+`fetch_vs_prep-cold-20261027-223633.jsonl` (harness at a9bf617; reports in `docs/results/`).
 Cold, 3 repeats, medians (min–max).
 
 **Baseline (section 1)**
@@ -162,7 +162,7 @@ Cold, 3 repeats, medians (min–max).
 **What the first baseline taught (`baseline-cold-20261027-191437.jsonl`, kept as is)**
 - That run showed parquet_stream at 12 samples/s and two parquet_map timeouts. The rerun
   didn't reproduce either, and two suites agree on parquet_stream (34–43 and 44–48).
-- Three harness bugs were found and fixed (8a15a68):
+- Three harness bugs were found and fixed (a9bf617):
   - library re-reads were counted as data;
   - a timeout orphaned the DataLoader workers;
   - pipes kept open by leaked workers made finished runs look like timeouts.
