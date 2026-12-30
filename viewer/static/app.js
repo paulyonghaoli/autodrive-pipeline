@@ -75,7 +75,7 @@ async function renderMarkdown(path) {
 }
 async function pageStart() {
   main.innerHTML = "";
-  main.append(await renderMarkdown("docs/START_HERE.md"));
+  main.append(await renderMarkdown("README.md"));
 }
 async function docsSide(current) {
   const { files } = await api("/api/docs");

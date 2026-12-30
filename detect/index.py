@@ -7,7 +7,7 @@ T_key_ego<-lidar (that sweep's sensor -> its ego pose -> global -> the keyframe'
 M1's ego-motion compensation chain) and its time lag; and the annotated boxes moved into the
 keyframe's ego frame. Points stay in the source .pcd.bin files (immutable, already on disk)
 and are read and transformed by detect.data at load time; whether to materialize them as
-well is M3's measured decision (docs/PLAN.md).
+well is M3's measured decision.
 
 Built from the DuckDB models (int_sensor_frames, int_keyframe_boxes), so the same code
 indexes nuScenes-mini and trainval.

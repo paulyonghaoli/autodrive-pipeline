@@ -1,7 +1,7 @@
 """M3: the detection index (detect.index) as a Dagster asset, downstream of the dbt models.
 
 One file for the whole dataset, not partitioned: it builds in seconds on mini and is one
-pass over two DuckDB tables on trainval. Points aren't copied (docs/PLAN.md, M3 step 5).
+pass over two DuckDB tables on trainval. Points aren't copied.
 """
 
 import duckdb

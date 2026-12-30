@@ -28,7 +28,7 @@ ingest = [
 ]
 # nuscenes-devkit is deliberately NOT a dependency: it pins numpy<2, which current pyarrow
 # and lance can't run with. Use it in an isolated env (`make devkit-notebook`) only, to
-# run the tutorial and to generate reference values that the transform tests compare against.
+# run the devkit notebook and to generate reference values that the transform tests compare against.
 # M2: formats, object storage, profiling
 bench = [
     "webdataset>=0.2.100",

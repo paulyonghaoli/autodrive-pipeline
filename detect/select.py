@@ -8,7 +8,7 @@ names, one per line, which detect.train takes as `--train @file`. Val is never a
 
 Strategies:
 - seed / random: uniform without replacement (seeded). Random is the baseline everything
-  else must beat at equal budget (docs/PLAN.md, M5 step 4).
+  else must beat at equal budget (M5).
 - mined: scenes ranked by CLIP text search (M4's embeddings) for the round-0 model's weakest
   slices. Pool scenes are "unlabeled", so mining may use only what exists before labeling:
   camera images (CLIP) and log metadata. It must not use the pool's boxes or the

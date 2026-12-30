@@ -1,4 +1,4 @@
-"""A local, read-only viewer for learning this repo: docs, data, keyframes, runs and search.
+"""A local, read-only viewer for this repo: docs, data, keyframes, runs and search.
 
     make viewer                                    # http://localhost:8765
     uv run python -m viewer.server --port 8765 --env path/to/.env

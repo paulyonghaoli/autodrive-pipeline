@@ -195,7 +195,7 @@ first laptop's are now `*-rtx3060.md`). Cold = drop caches + 48 GB filler flush.
   cache, so later row-group re-reads cost CPU (7.2 cores, the most of any reader:
   re-decompressing a row group per sample) but no disk. On the 8 GB VM the file plus ~6 GB of
   worker memory didn't fit, so every re-read went to disk. "Cold" only describes its first
-  ~3 s here. This is reality check #1 in PLAN.md coming true: the dataset fits in RAM, so a
+  ~3 s here. This is the small-dataset risk coming true: the dataset fits in RAM, so a
   random-access reader is benchmarking the page cache. The streaming readers are unaffected
   (each sample is read once per epoch).
 - **Simulated step overruns** 5–10 ms (52–60 ms actual for 50 ms) in decode runs, flagged in
@@ -204,7 +204,7 @@ first laptop's are now `*-rtx3060.md`). Cold = drop caches + 48 GB filler flush.
 
 ### At 2× VM memory (×16 replicas, added 2026-10-29)
 Each format replicated ×16 (62,960 samples; Parquet 67 GB, Lance 93 GB, WebDataset 112 GB:
-all over 2 × 31.3 GB), as PLAN.md reality check #1 asks. Sources:
+all over 2 × 31.3 GB), so the cache can't hold the set. Sources:
 `baseline-cold-20261029-194224.jsonl`, `fetch_vs_prep-cold-20261029-195334.jsonl`; reports
 `docs/results/m2_*-x16-rtx5090.md`.
 

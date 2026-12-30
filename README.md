@@ -13,7 +13,7 @@ A multi-sensor autonomous-driving data pipeline on full nuScenes (850 scenes, 2.
 
 Dagster orchestrates dlt → DuckDB → dbt for metadata, plain Python for the binary data, Parquet / WebDataset / Lance on local disk and S3 for training data, CLIP for search, and a CenterPoint-style pillar detector in plain PyTorch. One laptop: RTX 5090 Laptop GPU (24 GB), 32 GB WSL2 VM.
 
-**Status:** M1–M6 and M9 (tracking) done. Best detector: 0.431 mAP / 0.542 NDS on nuScenes val; tracking on it: 0.488 AMOTA. Plan and history: [docs/PLAN.md](docs/PLAN.md).
+**Status:** M1–M6 and M9 (tracking) done. Best detector: 0.431 mAP / 0.542 NDS on nuScenes val; tracking on it: 0.488 AMOTA.
 
 ## Headline results
 
@@ -63,13 +63,9 @@ loader benchmark        │     train the pillar detector (plain PyTorch)
 
 Dagster runs the ingest assets (dlt, dbt, sync, samples, detection index); training, search and the benchmark are CLIs ([Reproduce](#reproduce)).
 
-**Learning from this repo:** [docs/START_HERE.md](docs/START_HERE.md) is a staged path through the docs and code, in the order it was built. `make viewer` opens a local browser for all of it: the docs, the DuckDB tables, any keyframe's lidar and six cameras with boxes projected, time sync, every detector run's hits and misses, and CLIP search.
+`make viewer` opens a local browser for the repo: the docs, the DuckDB tables, any keyframe's lidar and six cameras with boxes projected, time sync, every detector run's hits and misses, and CLIP search.
 
-- Plan: [docs/PLAN.md](docs/PLAN.md)
 - Setup (WSL2): [docs/SETUP.md](docs/SETUP.md)
-- Reading guide: [docs/READING.md](docs/READING.md)
-- Hands-on tutorial (labs against this repo's data): [docs/TUTORIAL.md](docs/TUTORIAL.md)
-
 
 ## M1 results: multi-sensor ingest
 
@@ -203,7 +199,6 @@ Timings: on an RTX 3060 laptop under WSL2 (~7 GB VM), `make ingest` (mini) takes
 | `track/` | 3D multi-object trackers (CenterPoint greedy, AB3DMOT-style Kalman), tracking scene bootstrap, failure analysis (M9) |
 | `viewer/` | Local, read-only browser for docs, data, keyframes, runs and search (`make viewer`) |
 | `scripts/` | Environment check, S3 init, devkit fixtures, trainval download/extract, the budget experiment |
-| `labs/` | Tutorial lab code (e.g. the naive DataLoader baseline) |
 | `docs/results/` | Generated reports, one per pipeline stage |
 
 ## Data
