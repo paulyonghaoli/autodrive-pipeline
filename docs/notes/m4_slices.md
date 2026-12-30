@@ -1,6 +1,6 @@
 # Evaluation slices: sizes and the decision (written 2026-10-30, before any trainval model)
 
-M4 step 4 says: count each slice in train and val, and fix the cut-off for keeping a slice
+The rule: count each slice in train and val, and fix the cut-off for keeping a slice
 before seeing any result. Counted on full trainval from `mart.fct_keyframe_features` and
 `intermediate.int_keyframe_boxes` (boxes with ≥ 1 lidar or radar point, as scored).
 
@@ -18,7 +18,7 @@ before seeing any result. Counted on full trainval from `mart.fct_keyframe_featu
 
 ## What this changes
 
-- **"Night pedestrian AP" can't be the headline.** The plan's quotable assumed it. Val has
+- **"Night pedestrian AP" can't be the headline.** It was the intended headline. Val has
   111 scored night pedestrians, so a scene-bootstrap interval over 15 night scenes would be
   far too wide to show a difference between selection strategies. Train has 141× as many,
   which is why it looked plausible from the mining side. Night pedestrians stay in the

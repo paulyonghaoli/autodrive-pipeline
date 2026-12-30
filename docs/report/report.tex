@@ -52,7 +52,7 @@ to label beat choosing at random?} Choosing by model uncertainty raised mAP by 1
 \ci{+0.5}{+2.3}. Choosing by CLIP text queries raised motorcycle AP by 3.2 points, but that
 interval comes from an analysis chosen after the results, and the gain does not survive
 correction for the 21 comparisons made. (4)~\emph{What does failure analysis buy?} It traced
-low pedestrian AP to a resolution limit, two people in one 0.8\,m heatmap cell, which no
+low pedestrian AP to a resolution limit, two people in the same or a neighbouring 0.8\,m heatmap cell, which no
 amount of extra data could fix. Halving the cell size raised pedestrian AP from 0.539 to
 0.709, and split heads brought the detector to 0.431 mAP / 0.542 NDS on nuScenes val. On top
 of it, CenterPoint's greedy tracker reaches 0.488 AMOTA \ci{0.463}{0.505}, ahead of an

@@ -92,7 +92,4 @@ so 23.7 MB of fp32 gradients) and the M5 numbers already in the repo.
 
 ## Scorecard
 
-Filled in as the runs land.
-
-| # | Prediction | Result | Verdict |
-|---|---|---|---|
+Not scored: the GPU runs haven't been done.

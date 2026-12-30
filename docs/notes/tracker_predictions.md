@@ -106,7 +106,7 @@ Measured at each class's reported (best-MOTA) threshold, from the devkit's own e
 14. Both trackers run in a few ms per keyframe in Python on one CPU core: greedy < 1 ms,
     kalman 1–10 ms (a per-track Python loop for the update).
 
-## What would change the plan
+## What would change the conclusion
 
 - If kalman-mh1 beats greedy by more than 0.03 with an interval clear of zero, the Kalman
   filter is the tracker to describe as the result. If not, CenterPoint's greedy matching is

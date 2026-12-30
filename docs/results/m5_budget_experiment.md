@@ -1,7 +1,7 @@
 # M5: the baseline and the data-engine experiment (nuScenes trainval)
 
 2026-10-31. The pillar detector (`detect/`, CenterPoint-style, plain PyTorch) scored with
-our nuScenes metric (`detect.metric`, matches the devkit to 1e-6) on all 150 val scenes
+our nuScenes metric (`detect.metric`, agrees with the devkit to 1e-6 on nuScenes-mini with synthetic predictions) on all 150 val scenes
 (6,019 keyframes). Intervals are 95% scene-bootstrap (1,000 replicates): val **scenes** are
 resampled, because keyframes within a scene are correlated. Predictions were written down
 before each run: [m5_predictions.md](../notes/m5_predictions.md).
@@ -100,6 +100,9 @@ two seeds:
 Seed spread is small next to these differences: mined beats random on motorcycle in both
 seeds (0.120 vs 0.087, 0.107 vs 0.077), and uncertain beats everything on cones in both.
 The paired interval covers val-scene sampling, not training noise beyond two seeds.
+
+Under [Holm correction over all 21 cells](m5_budget_multiplicity.md), the uncertain − random
+mAP gain survives and the mined − random motorcycle gain does not.
 
 ## What it means
 

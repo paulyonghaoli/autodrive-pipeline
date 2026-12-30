@@ -1,7 +1,7 @@
 # M2 predictions (written before any real suite ran)
 
 Date written: 2026-10-27 · Base commit: e5ceebf
-**Reviewed by Paul:** [ ] (mark any line you'd bet differently on with `PAUL:`)
+(Edited 2026-12-30 for wording and commit IDs; no prediction or score was changed.)
 
 Committed before the first `bench.run` that isn't `smoke`. The misses are the useful
 material: "the model said X because Y; it was Z because W."
@@ -10,7 +10,7 @@ material: "the model said X because Y; it was Z because W."
 (6 cams, 2 workers) didn't finish 6 batches in 300 s. The `parquet_map` predictions are
 informed by that. The smoke throughputs (3-batch runs) were noise and were ignored.
 
-## What you know going in
+## Inputs
 - 3,935 samples; one sample = lidar (~0.69 MB) + 6 JPEGs (~152 KB each).
 - On disk: Parquet-zstd 4.17 GB (80 rows/row group), WebDataset 7.01 GB (14 shards), Lance 5.79 GB.
 - Machine: WSL2 VM 8 GB (7.8 GiB), /dev/shm 3.9 GB, 20 CPUs, RTX 3060 Laptop.
@@ -89,7 +89,7 @@ is a disaster.
 - The others lose under 20%. Their shuffle happens within row groups, shards or buffers, or
   (for Lance) with random access by design.
 
-## 6. The two caches (no run needed: reason it out)
+## 6. The two caches (no run needed)
 - `drop_caches` empties only Linux's page cache *inside* the VM. WSL's disk is a single
   virtual-disk file on C:, and Windows caches that file in its own memory, beyond the reach of
   any Linux command. The flush streams ~8 GB of unrelated data through, more than Windows has
@@ -227,10 +227,6 @@ all over 2 × 31.3 GB), so the cache can't hold the set. Sources:
   not faster storage.
 - **parquet_map peak PSS is ~27 GB** (vs ~5 GB for the others). Not investigated; probably
   Arrow's buffers for whole decoded row groups across 4 workers plus prefetch.
-- **Quotable (this machine):** "At a 50 ms step with 6 full-res cameras, random-access
-  Parquet starved the GPU 89% of the time with 84× read amplification; streaming Parquet,
-  WebDataset and Lance all reached ~56 samples/s (≈50% idle), limited by JPEG decode, not
-  storage: with decode off they hit the step's ceiling (1% idle)."
 
 ### The remaining suites at ×16 (added 2026-10-30)
 Same machine and dataset as above, cold, 3 repeats, medians. Sources:
@@ -420,6 +416,6 @@ Source: `fixed_step-cold-20261030-184853.jsonl`; report `docs/results/m2_fixed_s
   from workers (profile: pickle and shared memory) is the next limit.
 - At 200 ms every pipeline keeps the GPU busy (40 samples/s, 0% idle) except random-access
   Parquet.
-- `bench.plots` draws the plan's one chart from `step`, `overlap` and `fixed_step`:
-  `docs/results/m2_gpu_util_vs_step.png`. The ranked fix list and the quotable line are in
+- `bench.plots` draws the summary chart from `step`, `overlap` and `fixed_step`:
+  `docs/results/m2_gpu_util_vs_step.png`. The ranked fix list is in
   `docs/results/m2_summary.md`. **M2 is done.**

@@ -21,7 +21,7 @@ No retraining: the detections are the saved predictions of the existing checkpoi
 | tracker time per keyframe (1 CPU core, Python) | 1.8 ms | 2.0 ms | |
 
 - **CenterPoint's greedy tracker wins**, by 1.9 AMOTA with a paired interval clear of zero,
-  and with half the identity switches. A Kalman filter adds nothing when the detector already
+  and with a third fewer identity switches. A Kalman filter adds nothing when the detector already
   predicts each object's velocity; the CenterPoint paper makes the same argument.
 - **Why the Kalman tracker loses, measured** (ablations below): AB3DMOT's min_hits 3 hides
   every track's first two keyframes, which costs pedestrians 4 AMOTA. The Hungarian

@@ -1,6 +1,6 @@
 """Nearest-timestamp matching across sensor streams and sync-error stats.
 
-Pure numpy, no I/O, so the same code syncs nuScenes now and the microduck's ROS logs later.
+Pure numpy, no I/O, so the same code can sync other sensor logs.
 
 Conventions:
 - Timestamps are integer microseconds.

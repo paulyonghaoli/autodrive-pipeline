@@ -1,6 +1,6 @@
-# M0 setup: WSL2 dev environment
+# Setup: WSL2 dev environment
 
-**Goal:** everything runs in WSL2 Ubuntu. That gives Linux DataLoader semantics (`fork`), the ability to drop the page cache, and fast ext4 I/O. **Done when** `make check` prints all OK, `make ingest` (or Dagster) materializes `nuscenes_raw` and the dbt models, and the devkit tutorial runs.
+**Goal:** everything runs in WSL2 Ubuntu. That gives Linux DataLoader semantics (`fork`), the ability to drop the page cache, and fast ext4 I/O. **Done when** `make check` prints all OK, `make ingest` (or Dagster) materializes `nuscenes_raw` and the dbt models.
 
 ## 1. GPU in WSL
 - Update the **Windows** NVIDIA driver (Game Ready or Studio, any recent one). WSL gets CUDA through it. **Don't install a Linux NVIDIA driver inside WSL.**
@@ -40,7 +40,6 @@ git clone https://github.com/paulyonghaoli/autodrive-pipeline.git
 cd autodrive-pipeline
 ```
 
-In an editor, open `\\wsl.localhost\<distro>\home\<you>\projects\autodrive-pipeline` (`wsl -l -v` lists the distro name) as the session folder. In VS Code, run `code .` from Ubuntu (needs the WSL extension).
 
 ## 6. nuScenes-mini
 1. Register at nuscenes.org and accept the terms (CC BY-NC-SA 4.0). Download **Full dataset (v1.0) → Mini** (`v1.0-mini.tgz`, ~4 GB). You do this step yourself.
@@ -87,7 +86,6 @@ make test
 
 ## 8. Smoke-test the stack
 - `make dagster`, open http://localhost:3000, and materialize everything (or run `make ingest`). The `raw/scene` asset should show 10 rows and `raw/sample` 404.
-- Devkit tutorial: download `python-sdk/tutorials/nuscenes_tutorial.ipynb` from `nutonomy/nuscenes-devkit` into `docs/notes/` (`*.ipynb` there is gitignored). Start Jupyter with `make devkit-notebook` (an isolated env with the devkit, which can't share the project env because it pins `numpy<2`). In the first cell, change `dataroot` to your `NUSCENES_ROOT`, then run it all. Pay attention to `render_pointcloud_in_image`, since it's what you'll re-derive in M1.
 
 ## Commands you'll need later
 **Cold-cache benchmark runs (M2):** `bench.run --cache cold` drops the page cache before every run, which needs root. Allow exactly that one action without a password: a root-owned script plus a sudoers rule for it alone. Run this once in Ubuntu; it asks for your password:
@@ -109,4 +107,4 @@ uv run py-spy record -o worker.speedscope.json --format speedscope --pid <worker
 
 ## Troubleshooting
 - **`torch.cuda.is_available()` is False:** check `nvidia-smi` works in WSL first, and that `uv.lock` resolved torch from the `pytorch-cu130` index (`uv tree | grep torch`). CUDA 13 wheels need Windows driver >= 580 (`nvidia-smi` shows the version). If yours is older, update it, or change `cu130` to `cu128` in `pyproject.toml` (that caps torch at 2.11).
-- **Why isn't nuscenes-devkit installed?** It pins `numpy<2`, and current pyarrow and Lance need NumPy 2 (pyarrow doesn't declare that, so the clash only shows up at import). The devkit runs in an isolated uv env instead: `make devkit-notebook`.
+- **Why isn't nuscenes-devkit installed?** It pins `numpy<2`, and current pyarrow and Lance need NumPy 2 (pyarrow doesn't declare that, so the clash only shows up at import). The devkit runs in an isolated uv env instead (`make devkit-fixtures`).

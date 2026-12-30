@@ -40,15 +40,6 @@ costs streaming Parquet 6%, WebDataset 31% and Lance 63%: many small random GETs
 Localhost has no network round trip, so real S3 would be worse
 ([storage](m2_storage-cold-rtx5090.md)).
 
-## Quotable
-
-"At a 50 ms step with six full-resolution cameras, random-access Parquet starved the GPU 89%
-of the time (84× read amplification). Streaming Parquet, WebDataset and Lance all reached
-~56 samples/s with the GPU still idle 42%, because the bottleneck was JPEG decode and moving
-decoded pixels, not storage. Decoding on the GPU with nvJPEG, overlapped with the step, took
-throughput to ~150 samples/s (2.7×) and GPU idle to 1–3%. Local S3 added nothing at that
-step; at the loader's own limit it cost Lance 63%."
-
 ## Caveats
 
 - The model step is simulated (a GPU spin). **M2b measured it with a real model**

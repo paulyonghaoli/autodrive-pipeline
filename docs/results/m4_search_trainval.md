@@ -51,7 +51,3 @@ how many scenes the top k come from (neighbouring keyframes of one scene are nea
   "cyclist next to the car" label is a proxy (a cyclist within 40 m and some object within
   10 m). Queries were written once and not tuned against these labels. In M5's experiment,
   mining uses CLIP alone: the pool's boxes count as unlabeled there.
-
-Quotable: "Hybrid structured + CLIP search hit precision@20 = 1.00 [0.84, 1.00] (precision@100
-= 0.99) on 'pedestrians crossing at night' over 205k camera frames from 850 scenes, vs 0.90
-for CLIP alone and 0.25 for the annotation filter alone; the base rate is 2.2%."
